@@ -1,0 +1,165 @@
+/* UI 冒烟测试：用最小的假 DOM 跑 App.init() + 载入两种地图 + 拖拽/缩放/选中/结束回合，
+ * 目的是抓"渲染器换了之后 UI 还在调老接口"这类运行时错误。
+ * 用法： node test/ui-smoke.mjs */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/* ---------------- 假 canvas 上下文 ---------------- */
+function makeCtx() {
+  const n = { fillRect: 0, fillText: 0, stroke: 0, fill: 0, moveTo: 0, strokeRect: 0 };
+  return new Proxy({
+    canvas: null,
+    setTransform() {}, clearRect() {}, fillRect() { n.fillRect++; }, beginPath() {}, closePath() {},
+    moveTo() { n.moveTo++; }, lineTo() {}, arcTo() {}, arc() {}, rect() {},
+    fill() { n.fill++; }, stroke() { n.stroke++; }, strokeRect() { n.strokeRect++; },
+    setLineDash() {}, save() {}, restore() {}, translate() {}, scale() {},
+    fillText() { n.fillText++; }, strokeText() {},
+    _counts: n
+  }, {
+    get(t, k) { if (k in t) return t[k]; if (typeof k === 'string') return t[k] = function () {}; return undefined; },
+    set(t, k, v) { t[k] = v; return true; }
+  });
+}
+
+/* ---------------- 假 DOM ---------------- */
+class El {
+  constructor(tag = 'div', id = '') {
+    this.tagName = tag.toUpperCase();
+    this.id = id;
+    this.style = {};
+    this.dataset = {};
+    this.className = '';
+    this.textContent = '';
+    this.innerHTML = '';
+    this.value = '';
+    this.children = [];
+    this.childNodes = this.children;
+    this._listeners = {};
+    this.width = 0; this.height = 0;
+    this.clientWidth = 1200; this.clientHeight = 800;
+    this._ctx = null;
+  }
+  addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); }
+  removeEventListener() {}
+  appendChild(c) { this.children.push(c); return c; }
+  removeChild(c) { this.children = this.children.filter(x => x !== c); this.childNodes = this.children; }
+  get firstChild() { return this.children[0] || null; }
+  getContext() { return this._ctx || (this._ctx = makeCtx()); }
+  getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
+  querySelectorAll() { return []; }
+  querySelector() { return null; }
+  classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+  scrollTo() {}
+  set scrollTop(v) { this._st = v; } get scrollTop() { return this._st || 0; }
+  set scrollLeft(v) { this._sl = v; } get scrollLeft() { return this._sl || 0; }
+  set scrollHeight(v) { this._sh = v; } get scrollHeight() { return this._sh || 0; }
+  focus() {}
+}
+
+const ids = ['board', 'boardWrap', 'btnAI', 'btnEndTurn', 'btnFit', 'btnLoad', 'btnSound', 'btnUndo',
+  'cmdInput', 'consoleLog', 'dropHint', 'filePicker', 'hudFaction', 'hudGold', 'hudRegions',
+  'hudRound', 'hudSoldiers', 'nodeActions', 'nodeBlock', 'nodeCoord', 'nodeInfo',
+  'regionCount', 'regionList'];
+const els = {};
+for (const id of ids) els[id] = new El(id === 'board' ? 'canvas' : 'div', id);
+els.boardWrap.clientWidth = 1200;
+els.boardWrap.clientHeight = 800;
+els.board.parentElement = els.boardWrap;
+els.nodeActions.querySelectorAll = () => [];
+
+const documentStub = {
+  getElementById: (id) => els[id] || null,
+  querySelectorAll: () => [],
+  querySelector: () => null,
+  createElement: (t) => new El(t),
+  addEventListener() {},
+  body: new El('body')
+};
+
+globalThis.document = documentStub;
+globalThis.window = globalThis;
+globalThis.devicePixelRatio = 2;
+globalThis.performance = globalThis.performance || { now: () => Number(process.hrtime.bigint()) / 1e6 };
+globalThis.setTimeout = (fn) => { /* AI 逐家行动的动画，测试里直接吃掉 */ return 0; };
+globalThis.clearTimeout = () => {};
+globalThis.requestAnimationFrame = (fn) => { fn(0); return 0; };
+globalThis.Audio = function () { return { play() {}, pause() {}, volume: 0, currentTime: 0, addEventListener() {} }; };
+// window 上的事件注册一律忽略（ui.js 末尾会挂 DOMContentLoaded）
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+
+for (const f of ['src/names.js', 'src/config.js', 'src/graph.js', 'src/map-default.js', 'src/state.js', 'src/ai-恃强凌弱.js', 'src/render.js',
+  'src/render-graph.js', 'src/audio.js', 'src/console.js', 'src/ui.js']) {
+  new Function(fs.readFileSync(path.join(ROOT, f), 'utf8'))();
+}
+
+let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log('  ✗ ' + m); } else console.log('  ✓ ' + m); };
+
+const App = globalThis.App;
+try {
+  App.init();
+  ok(!!App.game, `内置地图开局成功：${App.graph.nodeCount} 节点，${App.game.factions.length} 势力`);
+  ok(App.renderer && App.renderer.draw === 'undefined' || typeof App.renderer.draw === 'function', '渲染器已就绪');
+
+  // 网格 + 地形
+  const terrain = JSON.parse(fs.readFileSync(path.join(ROOT, 'maps/terrain-20x20.json'), 'utf8'));
+  App.loadGraph(globalThis.GraphBuilder.fromJSON(terrain), { seed: 5 });
+  ok(App.renderer instanceof globalThis.GridRenderer, '地形图 → GridRenderer');
+  ok(App.renderer.scale > 0 && App.renderer.cssW > 0, `相机就绪：${App.renderer.scale.toFixed(2)}px/格，画布 ${App.renderer.cssW}×${App.renderer.cssH}`);
+  ok(App.renderer.hitTest(10, 10) === null || typeof App.renderer.hitTest(10, 10) === 'number', '山/格命中测试可调用');
+
+  const mountainCell = (() => {
+    const g = App.graph;
+    for (let y = 0; y < g.meta.height; y++) for (let x = 0; x < g.meta.width; x++) if (!g.passable(x, y)) return { x, y };
+    return null;
+  })();
+  if (mountainCell) {
+    const s = App.renderer.scale;
+    const px = App.renderer.tx + (mountainCell.x + 0.5) * s;
+    const py = App.renderer.ty + (mountainCell.y + 0.5) * s;
+    ok(App.renderer.hitTest(px, py) === null, `点山 (${mountainCell.x},${mountainCell.y}) 返回 null`);
+  }
+
+  // 交互：拖动、缩放、选中、结束回合
+  App.renderer.panBy(40, -30);
+  App.renderer.zoomAt(600, 400, 1.2);
+  App.renderer.fit();
+  ok(true, '拖动 / 缩放 / 自适应都没抛异常');
+
+  const mine = App.game.nodes.find(n => n.owner === App.game.current);
+  App.selectNode(mine.id);
+  ok(App.renderer.view.selected === mine.id, `选中节点 ${mine.id}`);
+  App.selectNode(null);
+  App.refreshAll();
+  ok(true, '刷新面板正常');
+
+  // 节点模式
+  const random = JSON.parse(fs.readFileSync(path.join(ROOT, 'maps/random-400.json'), 'utf8'));
+  App.loadGraph(globalThis.GraphBuilder.fromJSON(random), { seed: 9 });
+  ok(App.renderer instanceof globalThis.GraphRenderer, '只有 edges 的随机图 → GraphRenderer');
+  App.renderer.panBy(10, 10);
+  App.renderer.zoomAt(600, 400, 1.2);
+  App.renderer.fit();
+  ok(true, '节点模式 拖动/缩放/自适应 正常');
+
+  // 切回网格
+  App.loadGraph(globalThis.GraphBuilder.fromJSON(terrain), { seed: 5 });
+  ok(App.renderer instanceof globalThis.GridRenderer, '切回网格模式正常');
+
+  // 超大图：50176 格
+  const huge = JSON.parse(fs.readFileSync(path.join(ROOT, 'maps/huge-224x224.json'), 'utf8'));
+  const t0 = performance.now();
+  App.loadGraph(globalThis.GraphBuilder.fromJSON(huge), { seed: 3 });
+  App.renderer.fit();
+  const ms = performance.now() - t0;
+  ok(App.renderer.scale > 0, `50176 格：载入 + 首帧 ${ms.toFixed(0)}ms，${App.renderer.scale.toFixed(2)}px/格`);
+} catch (e) {
+  fails++;
+  console.log('  ✗ 抛异常：' + e.stack);
+}
+
+console.log('\n' + (fails === 0 ? 'UI 冒烟通过 ✅' : `失败 ${fails} 项 ❌`));

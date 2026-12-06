@@ -1,0 +1,239 @@
+
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 1280 720"
+     width="1280" height="720">
+
+<defs>
+  <linearGradient id="sky" x2="0" y2="1">
+    <stop stop-color="#101b39"/>
+    <stop offset=".5" stop-color="#536c91"/>
+    <stop offset="1" stop-color="#e7a78b"/>
+  </linearGradient>
+  <linearGradient id="sun" x2="0" y2="1">
+    <stop stop-color="#fff4cf"/>
+    <stop offset="1" stop-color="#e9a27d"/>
+  </linearGradient>
+  <linearGradient id="water" x2="0" y2="1">
+    <stop stop-color="#91b9c4"/>
+    <stop offset="1" stop-color="#345b75"/>
+  </linearGradient>
+  <clipPath id="viewport">
+    <rect width="1280" height="720"/>
+  </clipPath>
+</defs>
+
+<!-- SKY -->
+<rect width="1280" height="720" fill="url(#sky)"/>
+
+<!-- SUN -->
+<g shape-rendering="crispEdges">
+  <rect x="920" y="105" width="112" height="16" fill="#f8c9a3" opacity=".2"/>
+  <rect x="904" y="121" width="144" height="112" fill="url(#sun)"/>
+  <rect x="920" y="233" width="112" height="16" fill="#e9a27d"/>
+  <rect x="936" y="89" width="80" height="16" fill="#fff0c5"/>
+</g>
+
+<!-- STARS -->
+<g fill="#fff2d2">
+  <rect x="110" y="90" width="3" height="3"/>
+  <rect x="290" y="155" width="3" height="3"/>
+  <rect x="500" y="75" width="3" height="3"/>
+  <rect x="750" y="125" width="3" height="3"/>
+  <rect x="1150" y="70" width="3" height="3"/>
+</g>
+
+<g clip-path="url(#viewport)" shape-rendering="crispEdges">
+
+<!-- LAYER 1: DISTANT WORLD -->
+<g>
+  <animateTransform attributeName="transform"
+    type="translate" from="0 0" to="-520 0"
+    dur="42s" repeatCount="indefinite"/>
+
+  <path fill="#657d9a" d="
+  M0 380 L100 320 180 350
+  300 240 370 280
+  490 170 560 240
+  690 300 800 190
+  900 260 1020 140
+  1110 220 1230 160
+  1370 280 1500 180
+  1630 260 1770 160
+  1930 300 2100 190
+  2300 320 2400 250
+  L2400 720 H0Z"/>
+
+  <path fill="#bac5c9" d="
+  M300 240 L370 280 395 302
+  345 273 320 280Z
+  M490 170 L560 240 600 255
+  530 210 510 220Z
+  M800 190 L900 260 930 275
+  855 235 825 250Z
+  M1020 140 L1110 220 1140 240
+  1060 190 1040 205Z
+  M1770 160 L1850 230 1880 250
+  1810 200 1790 215Z"/>
+
+  <path fill="#8496aa" opacity=".45" d="
+  M0 380 L300 240 370 280
+  490 170 560 240
+  800 190 900 260
+  1020 140 1110 220
+  1230 160 1370 280
+  L1370 390 0 430Z"/>
+</g>
+
+<!-- LAYER 2: GREAT MOUNTAIN RANGE -->
+<g>
+  <animateTransform attributeName="transform"
+    type="translate" from="0 0" to="-900 0"
+    dur="30s" repeatCount="indefinite"/>
+
+  <path fill="#394f70" d="
+  M0 450
+  L100 390 200 410
+  L340 280 410 340
+  L550 220 640 310
+  L760 350 900 180
+  L990 250 1090 300
+  L1230 170 1330 260
+  L1470 340 1610 210
+  L1700 290 1830 180
+  L1950 280 2090 220
+  L2280 380 2400 330
+  L2400 720 H0Z"/>
+
+  <!-- SNOW CAPS -->
+  <path fill="#d2d7d0" d="
+  M340 280 L410 340 435 355
+  385 325 365 335Z
+  M550 220 L640 310 675 330
+  600 280 570 295Z
+  M900 180 L990 250 1025 270
+  950 220 925 240Z
+  M1230 170 L1330 260 1360 275
+  1280 220 1250 240Z
+  M1610 210 L1700 290 1730 305
+  1660 250 1630 265Z
+  M1830 180 L1950 280 1980 300
+  1890 230 1860 250Z"/>
+
+  <path fill="#233b59" d="
+  M0 450 L100 390 200 410
+  340 280 410 340
+  550 220 640 310
+  760 350 900 180
+  990 250 1090 300
+  L1090 720 H0Z" opacity=".45"/>
+</g>
+
+<!-- LAYER 3: GIANT VALLEY -->
+<g>
+  <animateTransform attributeName="transform"
+    type="translate" from="0 0" to="-1400 0"
+    dur="22s" repeatCount="indefinite"/>
+
+  <path fill="#263e50" d="
+  M0 520
+  L100 440 220 470
+  L350 390 440 430
+  L550 340 640 420
+  L770 480 890 360
+  L1010 430 1120 330
+  L1240 420 1370 360
+  L1490 460 1620 340
+  L1740 440 1860 350
+  L1990 450 2130 370
+  L2280 490 2400 430
+  L2400 720 H0Z"/>
+
+  <!-- RIDGES -->
+  <path fill="#45616a" d="
+  M100 440 L220 470 250 485
+  170 460 135 470Z
+  M550 340 L640 420 680 440
+  600 390 575 395Z
+  M890 360 L1010 430 1040 450
+  960 400 920 415Z
+  M1370 360 L1490 460 1520 475
+  1430 420 1400 435Z
+  M1860 350 L1990 450 2020 465
+  1920 400 1890 420Z"/>
+
+  <!-- WATERFALL -->
+  <path d="M1120 330 L1140 338 L1150 520 L1135 520Z"
+        fill="#b5d8d8" opacity=".8"/>
+  <path d="M1140 340 L1150 350 L1160 510 L1148 520Z"
+        fill="#e4e9dc" opacity=".7"/>
+</g>
+
+<!-- LAYER 4: FOREGROUND -->
+<g>
+  <animateTransform attributeName="transform"
+    type="translate" from="0 0" to="-1900 0"
+    dur="16s" repeatCount="indefinite"/>
+
+  <!-- FOREGROUND CLIFFS -->
+  <path fill="#172e38" d="
+  M0 610 L120 540 230 580
+  L330 510 450 575
+  L580 520 700 600
+  L820 530 930 590
+  L1050 520 1160 600
+  L1280 550 1400 610
+  L1530 530 1640 600
+  L1770 540 1890 610
+  L2040 540 2160 600
+  L2300 550 2400 610
+  L2400 720 H0Z"/>
+
+  <!-- CLIFF EDGES -->
+  <path fill="none" stroke="#587c77"
+        stroke-width="7" d="
+  M0 610 L120 540 230 580
+  L330 510 450 575
+  L580 520 700 600
+  L820 530 930 590
+  L1050 520 1160 600
+  L1280 550 1400 610
+  L1530 530 1640 600
+  L1770 540 1890 610
+  L2040 540 2160 600
+  L2300 550 2400 610"/>
+
+  <!-- PIXEL FOREST -->
+  <g fill="#10272d">
+    <path d="M70 630h16v-35h12v-25H85v-20H65v20H52v25h18z"/>
+    <path d="M190 650h18v-45h15v-25h-15v-24h-26v24h-15v25h23z"/>
+    <path d="M400 655h18v-42h15v-26h-15v-25h-26v25h-15v26h23z"/>
+    <path d="M720 650h18v-45h15v-25h-15v-24h-26v24h-15v25h23z"/>
+    <path d="M980 655h18v-42h15v-26h-15v-25h-26v25h-15v26h23z"/>
+    <path d="M1250 650h18v-45h15v-25h-15v-24h-26v24h-15v25h23z"/>
+    <path d="M1570 655h18v-42h15v-26h-15v-25h-26v25h-15v26h23z"/>
+    <path d="M1880 650h18v-45h15v-25h-15v-24h-26v24h-15v25h23z"/>
+    <path d="M2200 655h18v-42h15v-26h-15v-25h-26v25h-15v26h23z"/>
+  </g>
+
+  <!-- GROUND -->
+  <path fill="#10252b" d="M0 675H2400V720H0Z"/>
+  <path fill="#294b4b" d="
+  M0 680h140v5H0z
+  M250 695h100v4H250z
+  M530 685h150v4H530z
+  M900 695h100v4H900z
+  M1250 682h180v4h-180z
+  M1700 695h130v4h-130z
+  M2100 682h180v4h-180z"/>
+</g>
+
+<!-- ATMOSPHERIC PIXELS -->
+<g fill="#f4d5a7" opacity=".55">
+  <rect x="230" y="300" width="3" height="3"/>
+  <rect x="460" y="220" width="3" height="3"/>
+  <rect x="720" y="290" width="3" height="3"/>
+  <rect x="1040" y="280" width="3" height="3"/>
+</g>
+
+</g>
+</svg>

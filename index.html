@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>「图」· 策略原型</title>
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">「图」<span class="ver">0.1 原型</span></div>
+
+    <div class="hud">
+      <div class="hud-item"><label>回合</label><b id="hudRound">—</b></div>
+      <div class="hud-item"><label>当前势力</label><b id="hudFaction">—</b></div>
+      <div class="hud-item"><label>铜钱</label><b id="hudGold">—</b></div>
+      <div class="hud-item"><label>图</label><b id="hudRegions">—</b></div>
+      <div class="hud-item"><label>兵</label><b id="hudSoldiers">—</b></div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnSound" title="音效开关">🔊</button>
+      <button id="btnFit">复位视图</button>
+      <button id="btnAI">AI 托管</button>
+      <button id="btnSave" title="存档（Ctrl+S）">存档</button>
+      <button id="btnLoadSave" title="读档：选择存档文件即可">读档</button>
+      <button id="btnLoad">载入地图</button>
+      <button id="btnUndo">撤回</button>
+      <button id="btnAutoSkip" title="打开后，每次结束回合都直接跑完，不逐家停顿/重绘">自动跳过：关</button>
+      <button id="btnEndTurn" class="primary">结束回合 ⏎</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="board-wrap" id="boardWrap">
+      <canvas id="board"></canvas>
+      <div class="drop-hint" id="dropHint">
+        <div class="dh-inner">
+          <div class="dh-title">把地图 JSON 拖到这里</div>
+          <div class="dh-sub">或点击「载入地图」选择文件</div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+
+      <section class="pblock" id="nodeBlock">
+        <h3>选中节点 <span class="muted" id="nodeCoord">—</span></h3>
+        <div class="node-info" id="nodeInfo">点击地图格子查看详情</div>
+        <div class="btn-row" id="nodeActions"></div>
+      </section>
+
+      <section class="pblock grow">
+        <h3>当前势力的「图」 <span class="muted" id="regionCount"></span></h3>
+        <div class="list" id="regionList"></div>
+      </section>
+
+      <section class="pblock log-block">
+        <h3>战报 <span class="muted" id="logCount"></span>
+          <span class="log-filter" id="logFilter">
+            <button class="lf on" data-f="all">全部</button>
+            <button class="lf" data-f="war">战事</button>
+            <button class="lf" data-f="econ">经营</button>
+            <button class="lf" data-f="sys">系统</button>
+          </span>
+        </h3>
+        <div class="evlog" id="evlog"></div>
+      </section>
+
+      <section class="pblock console-block">
+        <h3>控制台 <span class="muted">help</span></h3>
+        <div class="log" id="consoleLog"></div>
+        <div class="cmd-line">
+          <span class="prompt">&gt;</span>
+          <input id="cmdInput" placeholder="输入命令…" autocomplete="off" spellcheck="false">
+        </div>
+      </section>
+
+    </aside>
+  </main>
+
+  <input type="file" id="filePicker" accept=".json,application/json" hidden>
+</div>
+
+<script src="src/names.js"></script>
+<script src="src/config.js"></script>
+<script src="src/graph.js"></script>
+<script src="src/map-default.js"></script>
+<script src="src/state.js"></script>
+<script src="src/ai-loader.js"></script>
+<script src="src/render.js"></script>
+<script src="src/render-graph.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/console.js"></script>
+<script src="src/ui.js"></script>
+</body>
+</html>
