@@ -14,6 +14,10 @@
 
   const SOLDIER_ICONS = { 1: '🗡️', 2: '🛡️', 3: '⚔️', 4: '👑' };
   const GRAVE_ICON = '✝️';
+  const BG = '#12151b';
+  const NEUTRAL_FILL = '#3a4353';   // 未占领：比背景亮一档，才看得出"这里有个点"
+  const NEUTRAL_RING = 'rgba(150,170,200,0.55)';
+  const EDGE_NEUTRAL = 'rgba(152,170,196,0.9)';
 
   class GraphRenderer {
     constructor(canvas, cfg) {
@@ -32,6 +36,12 @@
       };
       this.scale = 1;
       this.radius = 10;
+      // 相机：画布固定为视口，靠 tx/ty/scale 把图搬来搬去（放大不再重建大画布）
+      this.tx = 0;
+      this.ty = 0;
+      this.cssW = 0;
+      this.cssH = 0;
+      this.px = 1;
     }
 
     attach(game) {
@@ -51,31 +61,41 @@
       this.fit();
     }
 
-    fit() {
+    /** 画布永远等于视口尺寸（跟网格模式一样）：放大只是改 scale 和偏移，
+     *  不会把 canvas 堆到几万像素——所以放大后依然清晰，也不卡。 */
+    layout() {
       const wrap = this.canvas.parentElement;
-      const availW = Math.max(320, wrap.clientWidth - 8);
-      const availH = Math.max(320, wrap.clientHeight - 8);
+      this.cssW = Math.max(320, (wrap.clientWidth || 900) - 8);
+      this.cssH = Math.max(240, (wrap.clientHeight || 700) - 8);
+      this.canvas.style.width = this.cssW + 'px';
+      this.canvas.style.height = this.cssH + 'px';
+      const bw = Math.min(4096, Math.round(this.cssW * this.dpr));
+      const bh = Math.min(4096, Math.round(this.cssH * this.dpr));
+      if (this.canvas.width !== bw) this.canvas.width = bw;
+      if (this.canvas.height !== bh) this.canvas.height = bh;
+      this.px = bw / this.cssW;
+      this.ctx.setTransform(this.px, 0, 0, this.px, 0, 0);
+    }
+
+    /** zoom=1 时的比例：整张图刚好铺满视口 */
+    baseScale() {
+      const availW = Math.max(80, this.cssW - this.pad * 2);
+      const availH = Math.max(80, this.cssH - this.pad * 2);
+      return Math.min(availW / this.spanX, availH / this.spanY);
+    }
+
+    fit() {
+      this.layout();
       const zoom = this.view.zoom || 1;
-      const base = Math.min(
-        (availW - this.pad * 2) / this.spanX,
-        (availH - this.pad * 2) / this.spanY
-      );
-      this.scale = Math.max(4, base) * zoom;
-
-      const cssW = this.spanX * this.scale + this.pad * 2;
-      const cssH = this.spanY * this.scale + this.pad * 2;
-      this.canvas.style.width = cssW + 'px';
-      this.canvas.style.height = cssH + 'px';
-      this.canvas.width = Math.round(cssW * this.dpr);
-      this.canvas.height = Math.round(cssH * this.dpr);
-      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-
+      this.scale = Math.max(1e-4, this.baseScale()) * zoom;
+      // 居中
+      this.tx = (this.cssW - this.spanX * this.scale) / 2 - this.minX * this.scale;
+      this.ty = (this.cssH - this.spanY * this.scale) / 2 - this.minY * this.scale;
       this.radius = this.computeRadius();
       this.draw();
     }
 
-    /** 半径：圆要小到"留得出缝"，边才看得见。
-     *  上限由"任意两点最近距离"决定（0.3 倍），保证圆之间有明显的空隙。 */
+    /** 半径：留出缝隙（半径约为最近点距的 0.34 倍），放大时跟着变大，上限放宽 */
     computeRadius() {
       const g = this.game.graph;
       const n = g.nodes.length;
@@ -98,55 +118,83 @@
           }
         }
       }
-      if (!isFinite(minD)) return 10;
-      const r = Math.min(avg > 0 ? avg * 0.34 : minD * 0.3, minD * 0.3);
-      return Math.max(3.5, Math.min(42, r));
+      if (!isFinite(minD)) return Math.max(8, 10 * this.scale);
+      const rr = this.cfg.render || {};
+      const kAvg = rr.graphRadiusAvg ?? 0.54;      // 半径相对"平均点距"的比例
+      const kMin = rr.graphRadiusMin ?? 0.50;      // 半径相对"最近点距"的上限：直径正好等于最近点距
+      const r = Math.min(avg > 0 ? avg * kAvg : minD * kMin, minD * kMin);
+      return Math.max(7, Math.min(rr.graphRadiusMax ?? 200, r));
     }
 
+    /** 缩放（以视口中心为锚点） */
     setZoom(z) {
-      this.view.zoom = Math.min(10, Math.max(0.5, z));
-      this.fit();
+      const cx = (this.cssW / 2 - this.tx) / this.scale;
+      const cy = (this.cssH / 2 - this.ty) / this.scale;
+      this.view.zoom = Math.min(24, Math.max(0.05, z));
+      this.scale = Math.max(1e-4, this.baseScale()) * this.view.zoom;
+      this.tx = this.cssW / 2 - cx * this.scale;
+      this.ty = this.cssH / 2 - cy * this.scale;
+      this.radius = this.computeRadius();
+      this.draw();
     }
 
     zoomAt(clientX, clientY, factor) {
-      const wrap = this.canvas.parentElement;
       const rect = this.canvas.getBoundingClientRect();
-      const gx = (clientX - rect.left - this.pad) / this.scale;
-      const gy = (clientY - rect.top - this.pad) / this.scale;
-
-      const z = Math.min(10, Math.max(0.5, (this.view.zoom || 1) * factor));
+      const mx = clientX - rect.left, my = clientY - rect.top;
+      const wx = (mx - this.tx) / this.scale;
+      const wy = (my - this.ty) / this.scale;
+      const z = Math.min(24, Math.max(0.05, (this.view.zoom || 1) * factor));
       if (Math.abs(z - (this.view.zoom || 1)) < 1e-4) return;
       this.view.zoom = z;
-      this.fit();
-
-      const r2 = this.canvas.getBoundingClientRect();
-      const tx = r2.left + this.pad + gx * this.scale;
-      const ty = r2.top + this.pad + gy * this.scale;
-      wrap.scrollLeft += tx - clientX;
-      wrap.scrollTop += ty - clientY;
+      this.scale = Math.max(1e-4, this.baseScale()) * z;
+      this.tx = mx - wx * this.scale;   // 鼠标下的那个点保持不动
+      this.ty = my - wy * this.scale;
+      this.radius = this.computeRadius();
+      this.draw();
     }
 
-    /** 节点在图坐标 → 画布 CSS 像素 */
-    /** 兼容网格渲染器的相机接口：拖动平移（节点模式下就是滚容器） */
+    /** 拖动平移（相机偏移，不再滚容器） */
     panBy(dx, dy) {
-      const wrap = this.canvas.parentElement;
-      wrap.scrollLeft -= dx;
-      wrap.scrollTop -= dy;
+      this.tx += dx;
+      this.ty += dy;
+      this.clampPan();
+      this.draw();
+    }
+
+    /** 留余量：图比视口大时允许拖到边上但不能拖丢；比视口小时居中 */
+    clampPan() {
+      const w = this.spanX * this.scale, h = this.spanY * this.scale;
+      if (w <= this.cssW) {
+        this.tx = (this.cssW - w) / 2 - this.minX * this.scale;
+      } else {
+        const M = this.cssW * 0.6;
+        const left = this.tx + this.minX * this.scale;
+        const cl = Math.min(this.cssW - M, Math.max(M - w, left));
+        this.tx += cl - left;
+      }
+      if (h <= this.cssH) {
+        this.ty = (this.cssH - h) / 2 - this.minY * this.scale;
+      } else {
+        const M = this.cssH * 0.6;
+        const top = this.ty + this.minY * this.scale;
+        const ct = Math.min(this.cssH - M, Math.max(M - h, top));
+        this.ty += ct - top;
+      }
     }
 
     centerOnNode(id) {
       const n = this.game.nodes[id];
       if (!n) return;
-      const p = this.pos(n);
-      const wrap = this.canvas.parentElement;
-      wrap.scrollLeft = p.x - wrap.clientWidth / 2;
-      wrap.scrollTop = p.y - wrap.clientHeight / 2;
+      this.tx = this.cssW / 2 - n.x * this.scale;
+      this.ty = this.cssH / 2 - n.y * this.scale;
+      this.clampPan();
+      this.draw();
     }
 
     pos(n) {
       return {
-        x: this.pad + (n.x - this.minX) * this.scale,
-        y: this.pad + (n.y - this.minY) * this.scale
+        x: this.tx + n.x * this.scale,
+        y: this.ty + n.y * this.scale
       };
     }
 
@@ -156,16 +204,26 @@
       return { x: p.x - r, y: p.y - r, w: r * 2, h: r * 2 };
     }
 
+    /** 每个点自己画多大：**有仓库或小兵**的点直径 ×2；只占地、什么都没摆的点与无主节点一样大 */
+    radOf(id) {
+      const n = this.game && this.game.nodes ? this.game.nodes[id] : null;
+      if (!n || (n.owner === null || n.owner === undefined)) return this.radius;
+      const hasContent = !!n.building || (n.soldier > 0);
+      return hasContent ? this.radius * 2 : this.radius;
+    }
+
     hitTest(clientX, clientY) {
       const r = this.canvas.getBoundingClientRect();
       const mx = clientX - r.left, my = clientY - r.top;
       const g = this.game;
       if (!g) return null;
-      // 只有点在圆上（略微外扩）才算选中，点空隙不会乱抓到隔壁的点
-      let best = null, bestD = Math.max(this.radius + 5, 10);
+      // 只有点在圆上（略微外扩）才算选中，点空隙不会乱抓到隔壁的点；
+      // 判定半径跟着"画多大"走：占下的点画两倍大，也必须更好点中
+      let best = null, bestD = Infinity;
       for (const n of g.graph.nodes) {
         const p = this.pos(n);
         const d = Math.hypot(p.x - mx, p.y - my);
+        if (d >= Math.max(this.radOf(n.id) + 5, 10)) continue;
         if (d < bestD) { bestD = d; best = n.id; }
       }
       return best;
@@ -175,12 +233,28 @@
       const g = this.game;
       if (!g) return;
       const ctx = this.ctx, R = this.radius;
+      const px = this.px || this.dpr;
 
       ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      ctx.fillStyle = '#12151b';
-      ctx.fillRect(0, 0, this.canvas.width / this.dpr, this.canvas.height / this.dpr);
+      ctx.fillStyle = BG;
+      ctx.fillRect(0, 0, this.canvas.width / px, this.canvas.height / px);
 
       const pts = g.graph.nodes.map(n => this.pos(n));
+
+      // 视野裁剪：放大到 20 倍时绝大多数点/线在屏幕外，只画看得见的那部分
+      const W = this.cssW, H = this.cssH;
+      const pad2 = R * 2 + 24;   // 占用点画两倍大，裁剪余量按最大半径算
+      const vis = new Uint8Array(pts.length);
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        vis[i] = (p.x > -pad2 && p.x < W + pad2 && p.y > -pad2 && p.y < H + pad2) ? 1 : 0;
+      }
+      const edgeVisible = (a, b) => {
+        if (vis[a] || vis[b]) return true;
+        const pa = pts[a], pb = pts[b];
+        return !(Math.max(pa.x, pb.x) < -pad2 || Math.min(pa.x, pb.x) > W + pad2 ||
+                 Math.max(pa.y, pb.y) < -pad2 || Math.min(pa.y, pb.y) > H + pad2);
+      };
 
       // 1) 边：全部加粗。两端同属一家 → 用该势力的颜色；否则（含无主的灰点）→ 灰色。
       // 鼠标悬停某个点时只亮它自己的边、其它压暗；**选中不算**——选中会一直留着，
@@ -193,6 +267,7 @@
         focusNbs = new Set(g.graph.neighbors(hoverId));
       }
       const strokeEdge = ([a, b], dim) => {
+        if (!edgeVisible(a, b)) return;
         const oa = g.nodes[a].owner, ob = g.nodes[b].owner;
         const same = oa !== null && oa === ob;
         ctx.globalAlpha = dim ? 0.22 : 1;
@@ -202,11 +277,11 @@
         ctx.lineCap = 'round';
         if (same) {
           ctx.strokeStyle = g.factionColor(oa);
-          ctx.lineWidth = Math.max(2.5, Math.min(7, R * 0.5));
+          ctx.lineWidth = Math.max(6, Math.min(48, R * (this.cfg.render.graphEdgeOwned ?? 0.9)));
         } else {
-          // 灰色无主边数量最多，线要细一点、淡一点，否则几百条叠起来就是一坨
-          ctx.strokeStyle = 'rgba(158,172,192,0.55)';
-          ctx.lineWidth = Math.max(1.6, Math.min(4.5, R * 0.32));
+          // 无主的边数量最多，但不能再淡到看不见：比背景亮得多、线也够粗
+          ctx.strokeStyle = EDGE_NEUTRAL;
+          ctx.lineWidth = Math.max(4.5, Math.min(34, R * (this.cfg.render.graphEdgeNeutral ?? 0.65)));
         }
         ctx.stroke();
         ctx.globalAlpha = 1;
@@ -222,32 +297,37 @@
 
       // 2) 节点圆：留出缝来看清边；悬停时只亮该点和它的邻居，其它略微压暗
       for (const n of g.nodes) {
+        if (!vis[n.id]) continue;
         const p = pts[n.id];
+        const rad = this.radOf(n.id);      // 被占领 = 两倍直径
         if (focusNbs && n.id !== focus && !focusNbs.has(n.id)) ctx.globalAlpha = 0.55;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, R, 0, Math.PI * 2);
-        ctx.fillStyle = n.owner === null ? this.cfg.render.neutralFill : g.factionColor(n.owner);
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.fillStyle = n.owner === null ? NEUTRAL_FILL : g.factionColor(n.owner);
         ctx.fill();
+        // 无主的点加一圈浅色描边：跟背景、跟灰线都分得开
+        if (n.owner === null) {
+          ctx.strokeStyle = NEUTRAL_RING;
+          ctx.lineWidth = Math.max(1.6, Math.min(4, R * 0.16));
+          ctx.stroke();
+        }
         ctx.globalAlpha = 1;
       }
 
-      // 3) 正在行动的势力：每个点一圈金光（不描外轮廓，不遮内容）
+      // 3) 正在行动的势力：每个点一圈金环（不用 shadowBlur——大画布上它非常吃性能）
       const acting = this.view.actingFaction;
       if (acting != null) {
-        ctx.save();
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = Math.max(2.5, Math.min(9, R * 0.22));
         ctx.strokeStyle = 'rgba(255, 214, 102, 0.95)';
-        ctx.shadowColor = 'rgba(255, 196, 60, 0.9)';
-        ctx.shadowBlur = 8;
         ctx.beginPath();
         for (const n of g.nodes) {
-          if (n.owner !== acting) continue;
+          if (n.owner !== acting || !vis[n.id]) continue;
           const p = pts[n.id];
-          ctx.moveTo(p.x + R + 2, p.y);
-          ctx.arc(p.x, p.y, R + 2, 0, Math.PI * 2);
+          const rad = this.radOf(n.id);
+          ctx.moveTo(p.x + rad + 2, p.y);
+          ctx.arc(p.x, p.y, rad + 2, 0, Math.PI * 2);
         }
         ctx.stroke();
-        ctx.restore();
       }
 
       // 4) 建筑与小兵
@@ -255,13 +335,15 @@
       ctx.textBaseline = 'middle';
       for (const n of g.nodes) {
         if (!n.building && !n.soldier) continue;
+        if (!vis[n.id]) continue;
         const p = pts[n.id];
+        const rad = this.radOf(n.id);
         // 图标有最小尺寸：圆可以缩到 3.5px，但"仓/堡/兵"得看得见
-        const Rs = Math.max(R, 8);
+        const Rs = Math.min(150, Math.max(rad, 9));   // 缩小时不小于 9px、放大时不至于变成巨型字
         if (n.building) {
           const isWh = n.building === 'warehouse';
           ctx.beginPath();
-          ctx.arc(p.x, p.y, Math.max(R * 0.78, 6.5), 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, Math.max(rad * 0.78, 6.5), 0, Math.PI * 2);
           ctx.fillStyle = isWh ? 'rgba(255,255,255,0.94)' : 'rgba(255,225,140,0.95)';
           ctx.fill();
           ctx.fillStyle = '#1b1f27';
@@ -278,15 +360,15 @@
           const mine = n.owner != null && n.owner === g.current;
           const canAct = mine && !n.acted;
           if (mine && n.acted) ctx.globalAlpha = 0.55;
-          ctx.font = `${Math.round(Rs * 1.12)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${this.cfg.render.font}`;
-          ctx.fillText(SOLDIER_ICONS[n.soldier] || SOLDIER_ICONS[1], p.x, p.y + R * 0.04);
+          ctx.font = `${Math.round(Math.min(116, Math.max(11, Rs * 1.12)))}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${this.cfg.render.font}`;
+          ctx.fillText(SOLDIER_ICONS[n.soldier] || SOLDIER_ICONS[1], p.x, p.y + rad * 0.04);
           if (mine && n.acted) ctx.globalAlpha = 1;
           if (canAct) {
             ctx.beginPath();
-            ctx.arc(p.x + R * 0.72, p.y - R * 0.72, Math.max(1.8, R * 0.20), 0, Math.PI * 2);
+            ctx.arc(p.x + rad * 0.72, p.y - rad * 0.72, Math.max(1.8, rad * 0.20), 0, Math.PI * 2);
             ctx.fillStyle = '#ffd666';
             ctx.fill();
-            ctx.lineWidth = Math.max(1, R * 0.07);
+            ctx.lineWidth = Math.max(1, rad * 0.07);
             ctx.strokeStyle = 'rgba(12,14,18,0.85)';
             ctx.stroke();
           }
@@ -295,10 +377,10 @@
 
       // 4.5) 溃散十字架
       if (g.graves && g.graves.length) {
-        ctx.font = `${Math.round(Math.max(R, 8) * 1.05)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${this.cfg.render.font}`;
+        ctx.font = `${Math.round(Math.min(116, Math.max(10, R * 1.05)))}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${this.cfg.render.font}`;
         for (const gv of g.graves) {
           const n = g.nodes[gv.id];
-          if (!n) continue;
+          if (!n || !vis[n.id]) continue;
           const p = pts[n.id];
           ctx.lineWidth = 3;
           ctx.strokeStyle = 'rgba(15,17,22,0.85)';
@@ -311,10 +393,10 @@
       // 6) 可移动 / 可打击
       for (const [id, kind] of this.view.targets) {
         const p = pts[id];
-        if (!p) continue;
+        if (!p || !vis[id]) continue;
         const isMove = kind === 'move';
         ctx.beginPath();
-        ctx.arc(p.x, p.y, R + 2.5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, this.radOf(id) + 2.5, 0, Math.PI * 2);
         ctx.strokeStyle = isMove ? '#5aa9ff' : '#5df08a';
         ctx.lineWidth = 2;
         ctx.setLineDash([3, 2]);
@@ -329,7 +411,7 @@
         const p = pts[this.view.hover];
         if (p) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, R + 1.5, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, this.radOf(this.view.hover) + 1.5, 0, Math.PI * 2);
           ctx.strokeStyle = 'rgba(255,255,255,0.6)';
           ctx.lineWidth = 1.5;
           ctx.stroke();
@@ -339,7 +421,7 @@
         const p = pts[this.view.selected];
         if (p) {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, R + 3, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, this.radOf(this.view.selected) + 3, 0, Math.PI * 2);
           ctx.strokeStyle = '#fff';
           ctx.lineWidth = 2.5;
           ctx.stroke();
@@ -350,3 +432,6 @@
 
   global.GraphRenderer = GraphRenderer;
 })(typeof window !== 'undefined' ? window : globalThis);
+
+
+

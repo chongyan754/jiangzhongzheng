@@ -124,6 +124,40 @@ try {
     ok(App.renderer.hitTest(px, py) === null, `点山 (${mountainCell.x},${mountainCell.y}) 返回 null`);
   }
 
+  // 批量模式：点到山 / 点到自己 2 级以上的小兵 → 自动退出批量
+  {
+    const fire = (type, ev) => (els.board._listeners[type] || []).forEach(fn => fn(ev));
+    const at = (nx, ny) => ({ clientX: App.renderer.tx + (nx + 0.5) * App.renderer.scale,
+                              clientY: App.renderer.ty + (ny + 0.5) * App.renderer.scale,
+                              button: 0, preventDefault() {} });
+
+    App.setBatchMode(true);
+    ok(App.batchMode === true, '批量模式可以打开');
+
+    if (mountainCell) {
+      fire('mousedown', at(mountainCell.x, mountainCell.y));
+      ok(App.batchMode === false && App._paint == null, '点到山：自动退出批量，没留下半笔');
+    }
+
+    App.setBatchMode(true);
+    const mine2 = App.game.nodes.find(n => n.owner === App.game.current);
+    mine2.soldier = 2;
+    const gx = mine2.x, gy = mine2.y;
+    fire('mousedown', at(gx, gy));
+    ok(App.batchMode === false, '点到自己 2 级小兵：自动退出批量');
+    ok(App.renderer.view.selected === mine2.id, '并且顺手选中了那个兵');
+
+    // 点自己的空格：正常进入涂抹
+    const empty = App.game.nodes.find(n => n.owner === App.game.current && !n.soldier && !n.building);
+    if (empty) {
+      App.setBatchMode(true);
+      fire('mousedown', at(empty.x, empty.y));
+      ok(App.batchMode === true && App._paint != null, '点自己的空格：正常开始涂抹');
+      App.endPaint();
+    }
+    App.setBatchMode(false);
+  }
+
   // 交互：拖动、缩放、选中、结束回合
   App.renderer.panBy(40, -30);
   App.renderer.zoomAt(600, 400, 1.2);

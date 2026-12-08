@@ -121,6 +121,7 @@
             '  save                      导出存档（一个自包含的 .json，Ctrl+S 也行）',
             '  load                      读档（用顶栏按钮，或把存档拖进窗口）',
             '  ai | ai on|off|me         AI 托管开关',
+            '  play <势力名>             把某家势力改为「我来操控」（play 光）',
             '  aifile                    这一局用的是哪个 AI 脚本（混合模式列出各势力的）',
             '  flag links                显示/隐藏无向图连边',
             '  seed <数字>               用指定种子重开',
@@ -233,6 +234,26 @@
           const want = a[0] === 'on' || a[0] === '1' || a[0] === 'true';
           if (want !== app.autoSkip) app.toggleAutoSkip();
           return `结束回合自动跳过：${app.autoSkip ? '开' : '关'}`;
+        }
+        case 'play': {
+          // play 光 → 名字叫「光」的势力交给你操控（其余势力不动）
+          const who = a.join(' ').trim();
+          const alive = g.factions.filter(x => x.alive);
+          if (!who) {
+            return `用法：play <势力名>（例如 play 光）。存活势力：${alive.map(x => x.name).join(' ')}`;
+          }
+          let f = alive.find(x => x.name === who);
+          if (!f && /^\d+$/.test(who)) f = g.factions[parseInt(who, 10)];
+          if (!f) {
+            const hits = alive.filter(x => x.name.startsWith(who));
+            if (hits.length === 1) f = hits[0];
+            else if (hits.length > 1) return `不止一家以「${who}」开头：${hits.map(x => x.name).join(' ')}，请写全名`;
+          }
+          if (!f) return `没有叫「${who}」的存活势力。现在活着的有：${alive.map(x => x.name).join(' ')}`;
+          f.ai = false;
+          app.refreshHud();
+          const mine = g.factions.filter(x => !x.ai && x.alive).map(x => x.name);
+          return `${f.name} 改为 手动操作。你现在操控：${mine.join('、') || '无'}`;
         }
         case 'ai': {
           const who = a[0];

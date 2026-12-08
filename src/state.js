@@ -562,8 +562,13 @@
       return this;
     }
 
-    /** 记一步历史。faction / turnId 用于限制"只能撤回本回合自己的操作"。 */
+    /** 记一步历史。faction / turnId 用于限制"只能撤回本回合自己的操作"。
+     *  批量拖拽期间（_batch）整笔只压一条：第一次动作前压，之后都跳过。 */
     pushHistory(fid) {
+      if (this._batch) {
+        if (this._batch.pushed) return;
+        this._batch.pushed = true;
+      }
       const s = this.snapshot();
       s.faction = fid == null ? this.current : fid;
       s.turnId = this.turnId;
@@ -963,6 +968,136 @@
         this.recompute();
       }
       return { ok: true };
+    }
+
+    /* =========================================================
+     * 批量调遣（鼠标划过一片格子，挨个派 1 级兵过去）
+     *
+     *   · 只用 1 级兵；一个格子上没有现成的 1 级兵，就当场招一个（花钱）
+     *   · 从哪一格开始拖都行，兵源看目标旁边是哪块自己的「图」
+     *   · 每个动作照样走 move / recruit，规则判定、战报、音效都不绕过
+     *   · 整笔拖拽只压一条历史 —— 撤回一次全还原
+     * ========================================================= */
+    batchStart(fid, anchorId) {
+      this._batch = {
+        fid: fid == null ? this.current : fid,
+        home: anchorId == null ? null : anchorId,
+        pushed: false,
+        count: 0,
+        used: new Set()      // 这一笔里已经派过兵的格子（别把同一个兵来回挪）
+      };
+      return this._batch;
+    }
+
+    batchActive() { return !!this._batch; }
+
+    /** 结束一笔批量。返回这次成功了几格。 */
+    batchEnd() {
+      const b = this._batch;
+      this._batch = null;
+      if (!b) return 0;
+      if (b.count) {
+        this.log(`批量调遣 ${b.count} 次`, 'sys', { kind: 'batch', faction: b.fid, count: b.count });
+      }
+      return b.count;
+    }
+
+    /** 往这一格派一个 1 级兵（不改就返回原因，改了返回 {ok:true, how}）
+     *
+     * 兵源不再看"你从哪一格开始拖"，而是看目标旁边是哪块自己的「图」——
+     * 反正 1 级兵只能从相邻格打出去，能出兵的就那么几块。
+     * 现成的兵用完了就现招（花钱），这两步在一笔里连着做，不用分两次拖。
+     */
+    batchCell(targetId) {
+      const b = this._batch;
+      if (!b) return { ok: false, reason: '没有开始批量操作' };
+      const fid = b.fid;
+      const t = this.nodes[targetId];
+      if (!t) return { ok: false, reason: '节点不存在' };
+      if (t.soldier || t.building) return { ok: false, reason: '这格放不下小兵' };
+
+      // 跨图的目标：1 级兵只能吃警戒 0 的格子，先挡掉白费功夫的
+      const foreign = t.owner !== fid;
+      if (foreign && this.alertAt(targetId) >= 1) return { ok: false, reason: '警戒太高，1 级兵打不动' };
+
+      const regions = this._sourceRegions(fid, targetId);
+      if (!regions.length) return { ok: false, reason: '这里没有能出兵的图' };
+
+      // ① 现成的 1 级兵（这一笔里还没派过的），兵在图里任何位置都能直接出手
+      for (const r of regions) {
+        for (const from of this._lvl1Of(r)) {
+          if (from === targetId) continue;
+          if (!this.move(from, targetId).ok) continue;
+          b.used.add(from); b.used.add(targetId);
+          b.count++;
+          return { ok: true, how: 'move', from };
+        }
+      }
+
+      // ② 没兵了 → 现招一个。招在哪里都行：图内任意格，只要这块图挨着目标，招完直接打过去
+      if (!foreign) {
+        if (this.recruit(targetId, 1, fid).ok) {
+          b.used.add(targetId); b.count++;
+          return { ok: true, how: 'recruit' };
+        }
+        return { ok: false, reason: '招不出 1 级兵（钱不够或这块图没仓库）' };
+      }
+      let why = '没有可派的 1 级兵';
+      for (const r of regions) {
+        for (const id of this._emptyCells(r)) {
+          const rc = this.recruit(id, 1, fid);
+          if (!rc.ok) { why = rc.reason; continue; }
+          if (!this.move(id, targetId).ok) { why = '招出来了，但这块图挨不到目标'; continue; }
+          b.used.add(id); b.used.add(targetId);
+          b.count++;
+          return { ok: true, how: 'recruit', from: id };
+        }
+      }
+      return { ok: false, reason: why };
+    }
+
+    /** 这块图里能落兵的空格（没兵、没建筑、自己的） */
+    _emptyCells(r) {
+      const out = [];
+      for (const id of r.nodes) {
+        const n = this.nodes[id];
+        if (n.owner !== r.faction || n.soldier || n.building) continue;
+        out.push(id);
+      }
+      return out;
+    }
+
+    /** 谁能往这一格出兵：目标自己所在的图，或与它相邻的自己的图。
+     *  1 级兵只能从相邻格打出去，所以能出兵的就这几块；有现成 1 级兵的排前面。
+     */
+    _sourceRegions(fid, targetId) {
+      const out = [], seen = new Set();
+      const push = (nodeId) => {
+        const n = this.nodes[nodeId];
+        if (!n || n.owner !== fid) return;
+        const r = this.regionOfFaction(nodeId);
+        if (!r || r.faction !== fid || seen.has(r.key)) return;
+        seen.add(r.key);
+        out.push(r);
+      };
+      push(targetId);
+      for (const nb of this.graph.neighbors(targetId)) push(nb);
+      out.sort((a, b2) => this._lvl1Of(b2).length - this._lvl1Of(a).length);
+      return out;
+    }
+
+    /** 这一块图里"还能动、这一笔还没派过"的 1 级兵 */
+    _lvl1Of(r) {
+      const out = [];
+      if (!r) return out;
+      const used = (this._batch && this._batch.used) || null;
+      for (const id of r.nodes) {
+        const n = this.nodes[id];
+        if (n.soldier !== 1 || n.acted) continue;
+        if (used && used.has(id)) continue;
+        out.push(id);
+      }
+      return out;
     }
 
     canBuild(nodeId, fid) {

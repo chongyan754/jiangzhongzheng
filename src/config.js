@@ -129,7 +129,14 @@
       padding: 14,
       neutralFill: '#2a2f3a',
       neutralStroke: '#3a4150',
-      font: 'system-ui, "Microsoft YaHei", sans-serif'
+      font: 'system-ui, "Microsoft YaHei", sans-serif',
+
+      /* 节点模式（GraphRenderer）的粗细，都是"相对节点半径 R"的比例 */
+      graphRadiusAvg: 0.54,    // R ≤ 平均点距 × 0.54
+      graphRadiusMin: 0.50,    // R ≤ 最近点距 × 0.50（直径正好等于最近点距，不会叠在一起）
+      graphRadiusMax: 200,     // 放大时 R 的上限(px)
+      graphEdgeOwned: 0.90,    // 同一势力内部的边：宽 = 0.9R，夹在 6~48px
+      graphEdgeNeutral: 0.65   // 无主的边：宽 = 0.65R，夹在 4.5~34px
     },
 
     /* ---------- 显示开关 ---------- */

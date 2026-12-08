@@ -16,7 +16,9 @@
       this.graph = null;
       this.busy = false;
       this.skipPace = false;
-      this.autoSkip = false;      // 「结束回合自动跳过」：开着就每次结束回合都直接跑完
+      this.autoSkip = true;      // 「结束回合自动跳过」：默认开，结束回合直接跑完（顶栏按钮可关）
+      this.batchMode = false;     // 「批量」：按住左键划过格子，1 级兵挨个派过去
+      this._paint = null;         // 正在拖的那一笔（{x, y, seen}）
       // 镜头是否跟随程序自动移动：用户一旦自己缩放/拖动就关掉，免得把视角抢回去
       this.cameraFollow = true;
       // 每个 AI 行动完停顿多久（毫秒），config.ai.stepDelayMs 可调，控制台 delay 可临时改
@@ -205,10 +207,12 @@
       let drag = null;
       cv.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;
+        if (this.batchMode) { e.preventDefault(); this.beginPaint(e); return; }
         drag = { x: e.clientX, y: e.clientY, moved: false };
         this._dragging = false;
       });
       window.addEventListener('mousemove', (e) => {
+        if (this._paint) { this.paintTo(e.clientX, e.clientY); return; }
         if (!drag) return;
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; this._dragging = true; cv.style.cursor = 'grabbing'; }
@@ -220,13 +224,16 @@
         }
       });
       window.addEventListener('mouseup', (e) => {
+        if (this._paint) { this.endPaint(); return; }
         if (!drag) return;
         const moved = drag.moved;
         drag = null;
         this._dragging = false;
-        cv.style.cursor = '';
+        cv.style.cursor = this.batchMode ? 'crosshair' : '';
         if (!moved) this.onCanvasClick(e);
       });
+      // 拖到窗口外面松手 / 切走标签页：别把一笔批量挂在那儿
+      window.addEventListener('blur', () => { if (this._paint) this.endPaint(); });
 
       // 滚轮缩放（以光标为中心）
       this.wrap.addEventListener('wheel', (e) => {
@@ -279,8 +286,13 @@
         this.endTurn();
       });
       document.getElementById('btnAI').addEventListener('click', () => this.toggleAI());
+      const btnBatch = document.getElementById('btnBatch');
+      if (btnBatch) btnBatch.addEventListener('click', () => this.setBatchMode(!this.batchMode));
       const btnSkip = document.getElementById('btnAutoSkip');
-      if (btnSkip) btnSkip.addEventListener('click', () => this.toggleAutoSkip());
+      if (btnSkip) {
+        btnSkip.addEventListener('click', () => this.toggleAutoSkip());
+        this.syncAutoSkipButton();   // 默认就是开的，标签要跟上
+      }
       document.getElementById('btnUndo').addEventListener('click', () => this.undo());
       const btnRestart = document.getElementById('btnRestart');   // 重开按钮已隐藏，玩家自己刷新页面
       if (btnRestart) btnRestart.addEventListener('click', () => this.restart());
@@ -334,6 +346,7 @@
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); this.undo(); return; }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); this.saveGame(); return; }
         if (e.key === 'Escape') { this.selectNode(null); return; }
+        if (e.key.toLowerCase() === 'x') { this.setBatchMode(!this.batchMode); return; }
         if (e.key === 'Enter') { e.preventDefault(); if (this.busy) this.skipPace = true; else this.endTurn(); return; }
         if (e.key >= '1' && e.key <= '4') {
           const lvl = +e.key;
@@ -341,6 +354,78 @@
         }
         if (e.key.toLowerCase() === 'b') this.tryBuild();
       });
+    },
+
+    /* ---------------- 批量调遣（拖拽涂抹） ---------------- */
+
+    setBatchMode(on) {
+      this.batchMode = !!on;
+      const btn = document.getElementById('btnBatch');
+      if (btn) {
+        btn.textContent = '批量：' + (this.batchMode ? '开' : '关');
+        btn.classList.toggle('on', this.batchMode);
+      }
+      if (this.canvas) this.canvas.style.cursor = this.batchMode ? 'crosshair' : '';
+      if (this.console) {
+        this.console.print(this.batchMode
+          ? '批量模式：按住左键划过格子，1 级兵会挨个派过去（从哪一格起手都行；现成的兵不够就当场招，钱会自动接上）；整笔拖拽可以一步撤回'
+          : '批量模式：关', 'sys');
+      }
+    },
+
+    /** 从哪一格开始拖都行，兵源由目标旁边的图自己决定 */
+    beginPaint(e) {
+      const g = this.game;
+      if (!g || this.busy) return;
+      const id = this.renderer.hitTest(e.clientX, e.clientY);
+      // 点在山 / 地图外这种不可占领的地方：不当操作，直接退出批量
+      if (id == null) { this.setBatchMode(false); return; }
+      const n = g.nodes[id];
+      // 点到自己 1 级以上的小兵：那是要指挥它，不是要涂格子，退出批量并选中
+      if (n.owner === g.current && n.soldier >= 2) {
+        this.setBatchMode(false);
+        this.selectNode(id);
+        return;
+      }
+      g.batchStart(g.current, id);
+      this._paint = { x: e.clientX, y: e.clientY, seen: new Set() };
+      this.paintAt(id);
+    },
+
+    paintAt(id) {
+      const p = this._paint;
+      if (!p || p.seen.has(id)) return;
+      p.seen.add(id);
+      const res = this.game.batchCell(id);
+      if (res.ok) {
+        if (global.SFX) global.SFX.play('down');
+        this.redraw();
+      }
+    },
+
+    /** 鼠标可能一帧跨好几格：沿线段采样，把中间划过的格子都补上 */
+    paintTo(x, y) {
+      const p = this._paint;
+      if (!p) return;
+      const dx = x - p.x, dy = y - p.y;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 4));
+      for (let i = 1; i <= steps; i++) {
+        const id = this.renderer.hitTest(p.x + (dx * i) / steps, p.y + (dy * i) / steps);
+        if (id != null) this.paintAt(id);
+      }
+      p.x = x; p.y = y;
+    },
+
+    endPaint() {
+      if (this._paint) {
+        const p = this._paint;
+        this._paint = null;
+        const n = this.game ? this.game.batchEnd() : 0;
+        this.afterAction();
+        this.refreshLog();
+        if (this.console && n) this.console.print(`批量调遣 ${n} 格（按 Ctrl+Z 可整笔撤回）`, 'sys');
+      }
+      if (this.canvas) this.canvas.style.cursor = this.batchMode ? 'crosshair' : '';
     },
 
     onCanvasClick(e) {
@@ -522,15 +607,19 @@
      *  也仍然要玩家点一次「结束回合」才走一回合。 */
     toggleAutoSkip() {
       this.autoSkip = !this.autoSkip;
-      const btn = document.getElementById('btnAutoSkip');
-      if (btn) {
-        btn.textContent = `自动跳过：${this.autoSkip ? '开' : '关'}`;
-        btn.classList.toggle('on', this.autoSkip);
-      }
+      this.syncAutoSkipButton();
       this.console.print(this.autoSkip
         ? '「结束回合自动跳过」已开：以后每次结束回合都一口气跑完（想看清过程就关掉它）'
         : '「结束回合自动跳过」已关：结束回合会逐家停顿播放', 'sys');
       return this.autoSkip;
+    },
+
+    /** 把按钮文字/高亮同步成当前 autoSkip 状态（默认开，所以启动时也要刷一次） */
+    syncAutoSkipButton() {
+      const btn = document.getElementById('btnAutoSkip');
+      if (!btn) return;
+      btn.textContent = `自动跳过：${this.autoSkip ? '开' : '关'}`;
+      btn.classList.toggle('on', this.autoSkip);
     },
 
     undo() {
