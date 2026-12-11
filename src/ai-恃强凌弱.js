@@ -264,7 +264,8 @@
         meta.wh = true;
         sc += this.W('warehouse') * prey;
       } else if (t.building === 'fortress') {
-        sc += this.W('fortressTarget');
+        // 拆堡垒 = 干掉一个 2 级小兵的价值（同一套 killSoldier × 软柿子系数 公式，兵级固定 2）
+        sc += this.W('killSoldier') * 2 * prey;
       }
       if (t.owner !== null) {
         const cut = this.wouldSplit(targetId);                        // 策略 3：截断

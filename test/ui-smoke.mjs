@@ -62,7 +62,7 @@ class El {
 const ids = ['board', 'boardWrap', 'btnAI', 'btnEndTurn', 'btnFit', 'btnLoad', 'btnSound', 'btnUndo',
   'cmdInput', 'consoleLog', 'dropHint', 'filePicker', 'hudFaction', 'hudGold', 'hudRegions',
   'hudRound', 'hudSoldiers', 'nodeActions', 'nodeBlock', 'nodeCoord', 'nodeInfo',
-  'regionCount', 'regionList'];
+  'factionTag', 'factionInfo'];
 const els = {};
 for (const id of ids) els[id] = new El(id === 'board' ? 'canvas' : 'div', id);
 els.boardWrap.clientWidth = 1200;

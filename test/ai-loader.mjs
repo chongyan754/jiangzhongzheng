@@ -55,6 +55,12 @@ ok(Array.isArray(AI_SCRIPTS) && AI_SCRIPTS.length >= 2, `清单里有 ${AI_SCRIP
 for (const s of AI_SCRIPTS) {
   ok(fs.existsSync(path.join(ROOT, s.path)), `${s.name} 的文件存在：${s.path}`);
 }
+// id 重复会让"随机混合"里某个脚本占两个坑、另一个永远抽不到（概率也不相等）
+{
+  const ids = AI_SCRIPTS.map(s => s.id), paths = AI_SCRIPTS.map(s => s.path);
+  ok(new Set(ids).size === ids.length, `id 没有重复：${ids.join(', ')}`);
+  ok(new Set(paths).size === paths.length, 'path 没有重复');
+}
 
 console.log('\n▶ 每个脚本都能独立定义 AIPlayer');
 for (const s of AI_SCRIPTS) {
@@ -73,10 +79,11 @@ console.log('\n▶ 混合模式：每个势力稳定分到一个脚本');
   await c.AILoader._start(AI_SCRIPTS.slice());
   const L = c.AILoader;
   ok(L.mode === 'mix', `模式 = ${L.mode}`);
-  ok(L._order.length === AI_SCRIPTS.length, `分配表长度 = ${L._order.length}`);
+  const wantLen = AI_SCRIPTS.reduce((a, s) => a + L.defaultWeight(s.id), 0);
+  ok(L._order.length === wantLen, `分配表长度 = ${L._order.length}（出厂配比 ${wantLen} 个坑）`);
   const seen = new Set();
   let stable = true;
-  for (let fid = 0; fid < 40; fid++) {
+  for (let fid = 0; fid < wantLen; fid++) {
     const a = L.classFor(fid), b = L.classFor(fid);
     if (a !== b) stable = false;
     seen.add(AI_SCRIPTS.filter(s => L.classes[s.id] === a)[0].id);
@@ -84,7 +91,7 @@ console.log('\n▶ 混合模式：每个势力稳定分到一个脚本');
     if (!nm) stable = false;
   }
   ok(stable, '同一势力每次问都拿到同一个类、有名字');
-  ok(seen.size === AI_SCRIPTS.length, `40 个势力覆盖了全部 ${seen.size} 个脚本`);
+  ok(seen.size === AI_SCRIPTS.length, `${wantLen} 个势力覆盖了全部 ${seen.size} 个脚本`);
   const names = [];
   for (let fid = 0; fid < 5; fid++) names.push(`${fid}:${L.nameFor(fid)}`);
   console.log('    ' + names.join('  '));
@@ -124,7 +131,8 @@ console.log('\n▶ 接进游戏：混合模式下每个势力真的跑不同的�
 
   const map = JSON.parse(fs.readFileSync(path.join(ROOT, 'maps/grid-20x20.json'), 'utf8'));
   const game = new c.Game(c.GraphBuilder.fromJSON(map), c.CONFIG);
-  game.setup({ seed: 7, factionCount: 6 });
+  const N = AI_SCRIPTS.reduce((a, s) => a + c.AILoader.defaultWeight(s.id), 0);   // 坑位数：每个势力占一个坑
+  game.setup({ seed: 7, factionCount: N });
   game.factions.forEach(f => { f.ai = true; });
 
   const used = new Set();
@@ -134,10 +142,47 @@ console.log('\n▶ 接进游戏：混合模式下每个势力真的跑不同的�
     used.add(AI_SCRIPTS.filter(s => c.AILoader.classes[s.id] === cls)[0].id);
     try { game.runAI(f.id); } catch (e) { err = e; }
   }
-  ok(!err, '六个势力各跑一回合没有抛错' + (err ? '：' + err.message : ''));
-  ok(used.size === AI_SCRIPTS.length, `六个势力用到了 ${used.size} 种不同的 AI`);
+  ok(!err, `${N} 个势力各跑一回合没有抛错` + (err ? '：' + err.message : ''));
+  ok(used.size === AI_SCRIPTS.length, `${N} 个势力用到了 ${used.size} 种不同的 AI`);
   const tags = new Set(game.logs.filter(l => /^\[AI·/.test(l.text)).map(l => l.text.slice(0, l.text.indexOf(']') + 1)));
   ok(tags.size >= 2, `战报里能看出是哪套 AI：${Array.from(tags).join(' ')}`);
+}
+
+console.log('\n▶ 出场权重（控制台 aichance）');
+{
+  const c = makeCtx();
+  await c.AILoader._start(AI_SCRIPTS.slice());
+  const L = c.AILoader;
+  const slots = (id) => L._order.filter(x => x === id).length;
+  const defLen = AI_SCRIPTS.reduce((a, s) => a + L.defaultWeight(s.id), 0);
+
+  ok(AI_SCRIPTS.every(s => L.weightOf(s.id) === L.defaultWeight(s.id)), '默认权重 = 出厂配比（10/10/99/10/1/1/1）');
+  ok(L._order.length === defLen, `默认坑位共 ${L._order.length} 个（出厂配比 ${defLen}）`);
+  ok(slots('mass') === 99, `海量小兵默认占 ${slots('mass')} 个坑`);
+
+  L.setWeight('bullyfort', 3);
+  L.reshuffle();
+  ok(slots('bullyfort') === 3, `权重 3 → 占 ${slots('bullyfort')} 个坑`);
+  ok(L._order.length === defLen + 2, `坑位总数 ${L._order.length}（原来 ${defLen}，多出来的 2 个都给了它）`);
+  const p = L.odds().find(o => o.id === 'bullyfort').p;
+  ok(Math.abs(p - 3 / (defLen + 2)) < 1e-9, `出场概率 ${(p * 100).toFixed(1)}%（3/${defLen + 2}）`);
+
+  L.setWeight('bullyfort', 0);
+  L.reshuffle();
+  ok(slots('bullyfort') === 0, '权重 0 → 一个坑都不占（这一局不出场）');
+  let hit = false;
+  for (let fid = 0; fid < 200; fid++) {
+    if (AI_SCRIPTS.filter(s => L.classes[s.id] === L.classFor(fid))[0].id === 'bullyfort') hit = true;
+  }
+  ok(!hit, '200 个 fid 都抽不到权重 0 的脚本');
+
+  L.setWeight('bullyfort', 1);
+  L.reshuffle();
+  ok(L._order.length === defLen && slots('bullyfort') === 1, '改回 1 → 回到出厂配比');
+
+  for (const s of AI_SCRIPTS) L.setWeight(s.id, 0);
+  L.reshuffle();
+  ok(L._order.length >= 1 && L._order[0] === AI_SCRIPTS[0].id, '全部设 0 时兜底用经典模式（不至于开不出局）');
 }
 
 console.log('\n' + (fails === 0 ? 'AI 选择器测试通过 ✅' : `失败 ${fails} 项 ❌`));

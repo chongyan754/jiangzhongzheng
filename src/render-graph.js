@@ -12,8 +12,8 @@
 (function (global) {
   'use strict';
 
-  const SOLDIER_ICONS = { 1: '🗡️', 2: '🛡️', 3: '⚔️', 4: '👑' };
-  const GRAVE_ICON = '✝️';
+  // 图标全部走 ICONS（src/icons.js），两套主题共用
+  const I = () => global.ICONS || { soldier: (lv) => ({ 1: '🗡️', 2: '🛡️', 3: '⚔️', 4: '👑' }[lv] || '🗡️'), grave: '☠️', mountain: '⛰️', fortress: '🗿' };
   const BG = '#12151b';
   const NEUTRAL_FILL = '#3a4353';   // 未占领：比背景亮一档，才看得出"这里有个点"
   const NEUTRAL_RING = 'rgba(150,170,200,0.55)';
@@ -346,10 +346,16 @@
           ctx.arc(p.x, p.y, Math.max(rad * 0.78, 6.5), 0, Math.PI * 2);
           ctx.fillStyle = isWh ? 'rgba(255,255,255,0.94)' : 'rgba(255,225,140,0.95)';
           ctx.fill();
-          ctx.fillStyle = '#1b1f27';
-          ctx.font = `600 ${Math.round(Rs * 1.0)}px ${this.cfg.render.font}`;
           const f = isWh ? g.factions[n.owner] : null;
-          ctx.fillText(isWh ? (f ? f.name : '仓') : '堡', p.x, p.y + 0.5);
+          if (isWh) {
+            ctx.fillStyle = '#1b1f27';
+            ctx.font = `600 ${Math.round(Rs * 1.0)}px ${this.cfg.render.font}`;
+            ctx.fillText(f ? f.name : '仓', p.x, p.y + 0.5);
+          } else {
+            // 堡垒用 emoji（🧱），和网格模式保持一致
+            ctx.font = `${Math.round(Math.min(116, Math.max(11, Rs * 1.15)))}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${this.cfg.render.font}`;
+            ctx.fillText(I().fortress, p.x, p.y + rad * 0.04);
+          }
           if (isWh && Rs >= 11) {
             ctx.font = `600 ${Math.round(Rs * 0.62)}px ${this.cfg.render.font}`;
             ctx.fillStyle = 'rgba(255,255,255,0.95)';
@@ -361,7 +367,7 @@
           const canAct = mine && !n.acted;
           if (mine && n.acted) ctx.globalAlpha = 0.55;
           ctx.font = `${Math.round(Math.min(116, Math.max(11, Rs * 1.12)))}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${this.cfg.render.font}`;
-          ctx.fillText(SOLDIER_ICONS[n.soldier] || SOLDIER_ICONS[1], p.x, p.y + rad * 0.04);
+          ctx.fillText(I().soldier(n.soldier), p.x, p.y + rad * 0.04);
           if (mine && n.acted) ctx.globalAlpha = 1;
           if (canAct) {
             ctx.beginPath();
@@ -384,9 +390,9 @@
           const p = pts[n.id];
           ctx.lineWidth = 3;
           ctx.strokeStyle = 'rgba(15,17,22,0.85)';
-          ctx.strokeText(GRAVE_ICON, p.x, p.y);
+          ctx.strokeText(I().grave, p.x, p.y);
           ctx.fillStyle = '#fff';
-          ctx.fillText(GRAVE_ICON, p.x, p.y);
+          ctx.fillText(I().grave, p.x, p.y);
         }
       }
 

@@ -61,6 +61,7 @@
       this.round = 1;
       this.history = [];
       this.logs = [];
+      this.stats = [];   // 每回合一行：格数 / 兵力折算（折线图用）
       this.graves = [];   // 上回合因欠军费溃散的位置：[{ id, faction, round }]，只影响显示
       this.over = false;
       this.turnId = 0;    // 每 beginTurn +1，用来限制撤回只在"本回合内"生效
@@ -133,6 +134,7 @@
       this.graves = [];
       this.turnId = 0;
       this.over = false;
+      this.stats = [];   // 每回合一行：各势力的格数 / 兵力折算（折线图的数据源）
 
       this.recompute();
       this.log(`地图载入：${this.nodes.length} 节点 / ${this.graph.edges.length} 条边`, 'sys');
@@ -264,8 +266,9 @@
         let wh = whNodes[0] || null;
 
         // 2.2) 本图没有仓库 → 立刻补一个。
-        //      如果一格空位都没有（刚被切断、每格都站着兵），
-        //      就随机撤掉一个小兵腾地方（留十字架）；不允许"无仓图"存在。
+        //      一格空位都没有时分两步腾地方，都不许"无仓图"存在：
+        //      ① 先随机撤一个小兵（留十字架）；
+        //      ② 还是没空位（整张图全是堡垒，刚被切断的典型场面）→ 随机拆一座堡垒。
         if (!wh) {
           let free = r.nodes.filter(id => !this.nodes[id].soldier && !this.nodes[id].building);
           if (!free.length) {
@@ -277,6 +280,17 @@
               this.nodes[victim].acted = false;
               this.graves.push({ id: victim, faction: r.faction, round: this.round });
               this.log(`【${fname}】挤不出空位建仓：撤走 (${this.nodes[victim].x},${this.nodes[victim].y}) 的 ${lv} 级小兵`, 'warn');
+              free = [victim];
+            }
+          }
+          if (!free.length) {
+            // 全是堡垒：拆掉随机一座，把地方让给仓库（钱跟着仓库一起蒸发，等于白拆）
+            const forts = r.nodes.filter(id => this.nodes[id].building === 'fortress');
+            if (forts.length) {
+              const victim = pick(this.rng, forts);
+              const n2 = this.nodes[victim];
+              n2.building = null;
+              this.log(`【${fname}】整张图全是堡垒：拆掉 (${n2.x},${n2.y}) 的堡垒改建成仓库`, 'warn');
               free = [victim];
             }
           }
@@ -459,6 +473,45 @@
     }
 
     /* =========================================================
+     * 统计：每回合各势力的「格数」与「兵力折算」
+     *
+     *   格数 = 该势力占领的节点数
+     *   兵力 = 小兵等级之和（1 级 = 1、2 级 = 2、3 级 = 3、4 级 = 4）
+     *
+     *   一个 round 只记一行（记的是这一轮第一家门口、还没动手时的局面），
+     *   折线图的 x 轴就是 round。撤回不回滚统计（统计是"观测记录"，不是局面）。
+     * ========================================================= */
+    recordStats() {
+      const last = this.stats[this.stats.length - 1];
+      if (last && last.round === this.round) return last;
+      const n = this.factions.length;
+      const cells = new Array(n).fill(0);
+      const power = new Array(n).fill(0);
+      for (const nd of this.nodes) {
+        const f = nd.owner;
+        if (f === null || f < 0 || f >= n) continue;
+        cells[f]++;
+        if (nd.soldier) power[f] += nd.soldier;
+      }
+      const rec = { round: this.round, cells, power };
+      this.stats.push(rec);
+      // 只在内存里留最近 2000 行（约 2000 回合），再老的折线图也画不出来
+      if (this.stats.length > 2000) this.stats.splice(0, this.stats.length - 2000);
+      return rec;
+    }
+
+    /** 某一势力在某一回合的统计值（metric: 'cells' | 'power'） */
+    statAt(round, fid, metric) {
+      const rec = this.stats.find(s => s.round === round);
+      if (!rec) return 0;
+      const arr = rec[metric] || rec.cells || [];
+      return arr[fid] || 0;
+    }
+
+    /** 全场的统计序列，喂给折线图：[{round, cells:[], power:[]}, ...] */
+    statSeries() { return this.stats; }
+
+    /* =========================================================
      * 撤回
      * ========================================================= */
     snapshot() {
@@ -490,7 +543,7 @@
         turnId: this.turnId,
         over: this.over,
         rngState: this.rng && this.rng.getState ? this.rng.getState() : 0,
-        factions: this.factions.map(f => ({ name: f.name, color: f.color, alive: f.alive, ai: f.ai })),
+        factions: this.factions.map(f => ({ name: f.name, color: f.color, alive: f.alive, ai: f.ai, forceAI: f.forceAI || undefined })),
         nodes: {
           owner: this.nodes.map(x => x.owner),
           building: this.nodes.map(x => B[x.building] || 0),
@@ -499,6 +552,8 @@
           treasury: this.nodes.map(x => x.treasury)
         },
         graves: this.graves.map(g => ({ id: g.id, faction: g.faction, round: g.round })),
+        // 折线图数据：每回合各势力格数 / 兵力折算
+        stats: this.stats.map(s => ({ round: s.round, cells: s.cells.slice(), power: s.power.slice() })),
         // 日志整份带走（结构化字段一并保留，读档后战报能原样接着看）
         logs: this.logs.map(l => Object.assign({}, l)),
         history: hist.map(s => ({
@@ -537,13 +592,19 @@
         name: f.name || ('势力' + pad2(i + 1)),
         color: f.color || '#888',
         alive: f.alive !== false,
-        ai: !!f.ai
+        ai: !!f.ai,
+        forceAI: f.forceAI || undefined      // 玩家点「AI 托管」接管的势力：固定用这套 AI
       }));
       this.round = (data.round | 0) || 1;
       this.current = Math.min(Math.max(0, data.current | 0), Math.max(0, this.factions.length - 1));
       this.turnId = data.turnId | 0;
       this.over = !!data.over;
       this.graves = (data.graves || []).map(g => ({ id: g.id | 0, faction: g.faction, round: g.round | 0 }));
+      this.stats = (data.stats || []).map(s => ({
+        round: s.round | 0,
+        cells: (s.cells || []).slice(),
+        power: (s.power || []).slice()
+      }));
       this.logs = (data.logs || []).map(l => Object.assign(
         { text: String(l.text == null ? '' : l.text), type: l.type || 'sys', kind: l.kind || l.type || 'sys', round: l.round | 0 },
         l));
@@ -679,6 +740,9 @@
         this.recompute();
       }
 
+      // 记一行"这回合开局时各家的格数与兵力"，折线图直接读它（同一回合只记一次）
+      this.recordStats();
+
       // 4) 重置行动标记
       for (const r of this.regionsOf(fid)) {
         for (const id of r.nodes) {
@@ -725,7 +789,7 @@
         let found = false;
         for (let i = 0; i < total; i++) {
           next = next + 1;
-          if (next >= total) { next = 0; this.round++; }
+          if (next >= total) { next = 0; this.round++; this.decayFortresses(); }
           if (this.regionsOf(next).length > 0) { found = true; break; }
         }
         if (!found) break;
@@ -764,9 +828,10 @@
      *  混合模式下，每个势力用到的 AIPlayer 类由 AILoader 决定（fid 固定分配）。 */
     runAI(fid) {
       const L = global.AILoader;
-      const Cls = (L && L.classFor && L.classFor(fid)) || global.AIPlayer;
+      const forced = this.factions[fid] && this.factions[fid].forceAI;
+      const Cls = (L && L.classFor && L.classFor(fid, forced)) || global.AIPlayer;
       if (!Cls) return null;
-      const tag = (L && L.nameFor && L.nameFor(fid)) || 'AI';
+      const tag = (L && L.nameFor && L.nameFor(fid, forced)) || 'AI';
       try {
         const ai = new Cls(this, fid);
         const res = ai.playTurn();
@@ -895,6 +960,7 @@
             kind: 'fortress', node: to, x: t.x, y: t.y, by: s.owner, against: victim
           });
           t.building = null;
+          if (this.onEvent) this.onEvent({ type: 'fortress', faction: s.owner });   // 堡垒被拆音效钩子
         }
         if (t.soldier) {
           killedLevel = t.soldier;
@@ -1124,10 +1190,31 @@
       this.log(`${this.factionName(fid)} 在 (${this.nodes[nodeId].x},${this.nodes[nodeId].y}) 建成堡垒（-${chk.cost}）`, 'info', {
         kind: 'build', node: nodeId, x: this.nodes[nodeId].x, y: this.nodes[nodeId].y, faction: fid, cost: chk.cost
       });
+      if (this.onEvent) this.onEvent({ type: 'build', faction: fid });   // 建堡垒音效钩子
       // 建堡垒同样不改变领土形状，只影响警戒（警戒是即算的）
       if (this.rules.safeSkips) this._syncCopper(r);
       else this.recompute();
       return { ok: true };
+    }
+
+    /** 每回合开始：所有堡垒各掷一次骰子，有 rules.fortressDecay（默认 0.03）的概率年久失修塌掉。
+     *  用 game.rng 掷，所以同一个种子 + 同一串操作 → 塌的是同一批（存档/复现都对得上）。 */
+    decayFortresses() {
+      const p = this.rules.fortressDecay;
+      if (!p || p <= 0) return 0;
+      let lost = 0;
+      for (const n of this.nodes) {
+        if (n.building !== 'fortress') continue;
+        if (this.rng() >= p) continue;
+        n.building = null;
+        lost++;
+        this.log(`【${this.factionName(n.owner)}】(${n.x},${n.y}) 的堡垒年久失修，塌了`, 'warn', {
+          kind: 'decay', node: n.id, x: n.x, y: n.y, faction: n.owner, chance: p
+        });
+      }
+      // 堡垒只影响警戒，而警戒是即算的；但个别快路径会缓存，标脏最省事
+      if (lost) this._invalidate();
+      return lost;
     }
 
     /* =========================================================
@@ -1147,8 +1234,9 @@
         for (const k in data) if (k !== 'kind' && data[k] !== undefined) entry[k] = data[k];
       }
       this.logs.push(entry);
-      const cap = this.cfg.rules.logLimit || 5000;
-      if (this.logs.length > cap) this.logs.splice(0, this.logs.length - cap);
+      // logLimit = 0 → 不限条数（全部留着，可整份导出成 txt）
+      const cap = this.cfg.rules.logLimit || 0;
+      if (cap > 0 && this.logs.length > cap) this.logs.splice(0, this.logs.length - cap);
       if (this.onLog) this.onLog(entry);
     }
 

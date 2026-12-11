@@ -13,7 +13,9 @@
     kill1: 'sfx/Kill1.wav',          // 3 级兵阵亡
     kill2: 'sfx/Kill2.wav',          // 1 级兵阵亡
     kill3: 'sfx/Kill3.wav',          // 2 级兵阵亡
-    killVillage: 'sfx/KillVillage.wav' // 仓库被占领
+    killVillage: 'sfx/KillVillage.wav', // 仓库被占领
+    buyCastle: 'sfx/BuyCastle.wav',   // 建成堡垒
+    killCastle: 'sfx/KillCastle.wav'  // 堡垒被摧毁
   };
 
   const SFX = {

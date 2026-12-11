@@ -14,9 +14,11 @@
 (function (global) {
   'use strict';
 
-  const SOLDIER_ICONS = { 1: '🗡️', 2: '🛡️', 3: '⚔️', 4: '👑' };
-  const GRAVE_ICON = '✝️';
-  const MOUNTAIN_ICON = '⛰️';
+  // 图标全部走 ICONS（src/icons.js）：icons.js 没加载时退回到兵刃系那一套
+  const I = () => global.ICONS || {
+    soldier: (lv) => ({ 1: '🗡️', 2: '🛡️', 3: '⚔️', 4: '👑' }[lv] || '🗡️'),
+    grave: '☠️', mountain: '⛰️', fortress: '🗿'
+  };
 
   const BG = '#0b0e13';
   const MT_FILL = '#707070';
@@ -386,7 +388,7 @@
           ctx.fillStyle = '#9fb2c8';
           ctx.font = `${Math.round(s * 0.8)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${C.font}`;
           for (let i = 0; i < cells.length; i += 2) {
-            ctx.fillText(MOUNTAIN_ICON, this.tx + cells[i] * s + s / 2, this.ty + cells[i + 1] * s + s / 2);
+            ctx.fillText(I().mountain, this.tx + cells[i] * s + s / 2, this.ty + cells[i + 1] * s + s / 2);
           }
           ctx.globalAlpha = 1;
         } else {
@@ -419,10 +421,16 @@
             ctx.fillStyle = isWh ? 'rgba(255,255,255,0.92)' : 'rgba(255,225,140,0.95)';
             this.roundRect(ctx, r.x + s * 0.16, r.y + s * 0.16, s * 0.68, s * 0.68, 3);
             ctx.fill();
-            ctx.fillStyle = '#1b1f27';
-            ctx.font = `600 ${Math.round(s * 0.44)}px ${C.font}`;
             const faction = isWh ? g.factions[n.owner] : null;
-            ctx.fillText(isWh ? (faction ? faction.name : '仓') : '堡', cx, cy + 0.5);
+            if (isWh) {
+              ctx.fillStyle = '#1b1f27';
+              ctx.font = `600 ${Math.round(s * 0.44)}px ${C.font}`;
+              ctx.fillText(faction ? faction.name : '仓', cx, cy + 0.5);
+            } else {
+              // 堡垒用 emoji（🧱：砖墙/工事，缩到 12px 也认得出，一眼和仓库的色块区分开）
+              ctx.font = `${Math.round(s * 0.56)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${C.font}`;
+              ctx.fillText(I().fortress, cx, cy + 1);
+            }
             if (isWh && s >= 20) {
               ctx.font = `600 ${Math.round(s * 0.30)}px ${C.font}`;
               ctx.fillStyle = 'rgba(255,255,255,0.95)';
@@ -444,13 +452,16 @@
 
           ctx.beginPath();
           ctx.arc(cx, cy, s * 0.33, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(10,12,16,0.62)';
-          ctx.fill();
+          // 还没行动的兵不打底（深色圆盘会把 emoji 压暗），靠金色圆环 + 右上角亮点就够了
+          if (!canAct) {
+            ctx.fillStyle = 'rgba(10,12,16,0.62)';
+            ctx.fill();
+          }
           ctx.lineWidth = canAct ? 2 : 1.4;
           ctx.strokeStyle = canAct ? 'rgba(255,214,102,0.95)' : 'rgba(255,255,255,0.55)';
           ctx.stroke();
 
-          const icon = SOLDIER_ICONS[n.soldier] || SOLDIER_ICONS[1];
+          const icon = I().soldier(n.soldier);
           ctx.font = `${Math.round(s * 0.52)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${C.font}`;
           ctx.fillText(icon, cx, cy + s * 0.02);
 
@@ -498,9 +509,9 @@
             ctx.font = `${Math.round(s * 0.5)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", ${C.font}`;
             ctx.lineWidth = 3;
             ctx.strokeStyle = 'rgba(15,17,22,0.85)';
-            ctx.strokeText(GRAVE_ICON, gx, gy);
+            ctx.strokeText(I().grave, gx, gy);
             ctx.fillStyle = '#ffffff';
-            ctx.fillText(GRAVE_ICON, gx, gy);
+            ctx.fillText(I().grave, gx, gy);
           } else if (s >= 2) {
             ctx.strokeStyle = 'rgba(255,255,255,0.9)';
             ctx.lineWidth = Math.max(1, s * 0.12);

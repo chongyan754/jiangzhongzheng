@@ -22,6 +22,7 @@
 
     <div class="topbar-actions">
       <button id="btnSound" title="音效开关">🔊</button>
+      <button id="btnIcons" title="切换图标风格：兵刃系 / 表情系（不影响规则）">🗿 兵刃</button>
       <button id="btnFit">复位视图</button>
       <button id="btnAI">AI 托管</button>
       <button id="btnSave" title="存档（Ctrl+S）">存档</button>
@@ -37,6 +38,10 @@
   <main class="main">
     <div class="board-wrap" id="boardWrap">
       <canvas id="board"></canvas>
+      <div class="minimap" id="minimap" title="小地图：点或拖 = 把视角挪过去">
+        <canvas id="minimapCanvas"></canvas>
+        <span class="mm-tag">小地图</span>
+      </div>
       <div class="drop-hint" id="dropHint">
         <div class="dh-inner">
           <div class="dh-title">把地图 JSON 拖到这里</div>
@@ -53,21 +58,23 @@
         <div class="btn-row" id="nodeActions"></div>
       </section>
 
-      <section class="pblock grow">
-        <h3>当前势力的「图」 <span class="muted" id="regionCount"></span></h3>
-        <div class="list" id="regionList"></div>
+      <section class="pblock grow" id="factionBlock">
+        <h3>势力 <span class="muted" id="factionTag"></span></h3>
+        <div class="node-info" id="factionInfo">点一个格子，看这块地归谁、怎么打、AI 是什么</div>
       </section>
 
       <section class="pblock log-block">
-        <h3>战报 <span class="muted" id="logCount"></span>
-          <span class="log-filter" id="logFilter">
-            <button class="lf on" data-f="all">全部</button>
-            <button class="lf" data-f="war">战事</button>
-            <button class="lf" data-f="econ">经营</button>
-            <button class="lf" data-f="sys">系统</button>
+        <h3>趋势 <span class="muted" id="chartCount"></span>
+          <span class="log-filter" id="chartTabs">
+            <button class="lf on" data-m="cells" title="每个势力占领的格子数量">势力</button>
+            <button class="lf" data-m="power" title="每级兵算 1 点：1级=1、2级=2、3级=3、4级=4">兵力</button>
           </span>
         </h3>
-        <div class="evlog" id="evlog"></div>
+        <div class="chart-wrap"><canvas id="chartCanvas"></canvas></div>
+        <div class="chart-foot">
+          <span class="muted" id="chartCap">—</span>
+          <button id="btnExportLog" class="mini" title="把全部战报导出成一个 .txt（不截断）">导出日志</button>
+        </div>
       </section>
 
       <section class="pblock console-block">
@@ -87,12 +94,15 @@
 
 <script src="src/names.js"></script>
 <script src="src/config.js"></script>
+<script src="src/icons.js"></script>
 <script src="src/graph.js"></script>
 <script src="src/map-default.js"></script>
 <script src="src/state.js"></script>
 <script src="src/ai-loader.js"></script>
 <script src="src/render.js"></script>
 <script src="src/render-graph.js"></script>
+<script src="src/minimap.js"></script>
+<script src="src/chart.js"></script>
 <script src="src/audio.js"></script>
 <script src="src/console.js"></script>
 <script src="src/ui.js"></script>

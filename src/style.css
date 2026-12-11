@@ -94,6 +94,34 @@ canvas#board {
   cursor: grab;
 }
 
+/* ---------------- 小地图（地图右上角） ---------------- */
+.minimap {
+  position: absolute;
+  top: 10px; right: 12px;
+  width: 172px; height: 130px;
+  padding: 3px;
+  background: rgba(13,17,23,.86);
+  border: 1px solid #2c3748;
+  border-radius: 8px;
+  box-shadow: 0 6px 22px rgba(0,0,0,.55);
+  z-index: 6;
+  cursor: crosshair;
+  backdrop-filter: blur(2px);
+}
+.minimap:hover { border-color: #4c6a92; }
+.minimap canvas {
+  display: block;
+  width: 100%; height: 100%;
+  border-radius: 5px;
+  background: #0d1117;
+}
+.minimap .mm-tag {
+  position: absolute; left: 7px; bottom: 4px;
+  font-size: 9px; letter-spacing: .5px;
+  color: rgba(160,178,200,.7);
+  pointer-events: none;
+}
+
 .drop-hint {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
@@ -155,9 +183,9 @@ canvas#board {
 .ritem .tag { color: var(--muted); }
 .ritem b { color: var(--warn); }
 
-/* ---------------- 战报 ---------------- */
+/* ---------------- 趋势图（原战报面板） ---------------- */
 .log-block {
-  flex: 0 0 190px;
+  flex: 0 0 218px;
   display: flex; flex-direction: column;
   min-height: 0;
   background: #101419;
@@ -174,31 +202,15 @@ canvas#board {
 .lf:hover:not(:disabled) { background: #1b2330; }
 .lf.on { background: #1c4f86; border-color: #2b6cb0; color: #eaf3ff; }
 
-.evlog {
-  flex: 1 1 auto; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 3px;
-  padding-right: 4px;
-  font-size: 11.5px;
+.chart-wrap { flex: 1 1 auto; min-height: 0; }
+#chartCanvas { display: block; width: 100%; height: 100%; }
+.chart-foot {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 6px;
+  font-size: 10.5px;
 }
-.ev {
-  display: flex; gap: 6px; align-items: flex-start;
-  padding: 3px 6px; border-radius: 5px;
-  background: #141a22;
-  line-height: 1.45;
-}
-.ev .r {
-  font-family: var(--mono); font-size: 10px; color: #5f6c80;
-  min-width: 24px; text-align: right; padding-top: 1px;
-}
-.ev .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; margin-top: 5px; }
-.ev .tx { flex: 1; word-break: break-word; color: #a9b7c9; }
-.ev.war .tx { color: var(--war); }
-.ev.bad .tx { color: var(--bad); }
-.ev.turn .tx { color: var(--accent); font-weight: 600; }
-.ev.warn .tx { color: var(--warn); }
-.ev.sys .tx { color: #6f8db5; }
-.ev.ai .tx { color: #b58bff; }
-.ev.hl { background: #1b2431; }
+.chart-foot #chartCap { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.mini { padding: 3px 8px; font-size: 10.5px; }
 
 /* ---------------- 控制台 ---------------- */
 .console-block {
@@ -264,6 +276,11 @@ canvas#board {
 .ai-pick button.opt:hover { border-color: var(--accent); background: #1f2836; }
 .ai-pick button.opt b { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
 .ai-pick button.opt span { color: var(--muted); font-size: 11.5px; }
+.ai-pick button.opt em.wtag {
+  display: inline-block; margin-top: 5px; padding: 1px 6px; border-radius: 4px;
+  font-style: normal; font-size: 10.5px; font-weight: 600;
+  color: #ffd666; background: rgba(255, 214, 102, .12); border: 1px solid rgba(255, 214, 102, .35);
+}
 .ai-pick button.opt.mix { border-style: dashed; }
 .ai-pick button.opt.mix b { color: var(--warn); }
 .ai-pick .err { color: var(--bad); font-size: 12px; min-height: 16px; margin-top: 10px; }

@@ -8,7 +8,7 @@
  *
  * 计数口径：
  *   draw      renderer.draw() 被调用次数
- *   panel     面板重排次数（refreshPanel / refreshHud / refreshRegionList）
+ *   panel     面板重排次数（refreshPanel / refreshHud / refreshFactionInfo）
  *   console   控制台 DOM 追加的 div 条数（每条以前都会触发一次同步重排）
  */
 import fs from 'node:fs';
@@ -27,7 +27,7 @@ function makeCtx() {
 }
 
 /* ---------------- 假 DOM（会数 appendChild） ---------------- */
-const counters = { console: 0, regionList: 0, nodeInfo: 0 };
+const counters = { console: 0, factionInfo: 0, nodeInfo: 0 };
 class El {
   constructor(tag = 'div', id = '') {
     this.tagName = tag.toUpperCase();
@@ -42,12 +42,12 @@ class El {
     this._ctx = null;
   }
   get innerHTML() { return this._inner; }
-  set innerHTML(v) { this._inner = v; if (this.id === 'regionList' && v === '') counters.regionList++; }
+  set innerHTML(v) { this._inner = v; if (this.id === 'factionInfo' && v === '') counters.factionInfo++; }
   addEventListener() {} removeEventListener() {}
   appendChild(c) {
     if (this.id === 'consoleLog' && c.children === undefined) counters.console++;
     if (this.tagName === 'FRAGMENT') counters.console++;      // 批量刷控制台时真正的行数在这里
-    if (this.id === 'regionList') counters.regionList++;
+    if (this.id === 'factionInfo') counters.factionInfo++;
     this.children.push(c); return c;
   }
   removeChild(c) { this.children = this.children.filter(x => x !== c); this.childNodes = this.children; }
@@ -67,7 +67,7 @@ class El {
 const ids = ['board', 'boardWrap', 'btnAI', 'btnEndTurn', 'btnFit', 'btnLoad', 'btnSound', 'btnUndo',
   'cmdInput', 'consoleLog', 'dropHint', 'filePicker', 'hudFaction', 'hudGold', 'hudRegions',
   'hudRound', 'hudSoldiers', 'nodeActions', 'nodeBlock', 'nodeCoord', 'nodeInfo',
-  'regionCount', 'regionList', 'evlog', 'logCount', 'logFilter', 'gameName'];
+  'factionTag', 'factionInfo', 'evlog', 'logCount', 'logFilter', 'gameName'];
 const els = {};
 for (const id of ids) els[id] = new El(id === 'board' ? 'canvas' : 'div', id);
 els.boardWrap.clientWidth = 1200;
@@ -107,11 +107,13 @@ const ok = (c, m) => { if (!c) { fails++; console.log('  ✗ ' + m); } else cons
 
 App.init();
 App.setAiDelay(0);          // 停顿不算在内，只数界面工作
+// 「自动跳过」的默认值是**开**（见 README），要先关掉，下面的"正常播放"才是真的逐家播放
+if (App.autoSkip) App.toggleAutoSkip();
 
 /* 把计数器挂到 App 上 */
 let counts = { draw: 0, panel: 0 };
 App.renderer.draw = () => { counts.draw++; };
-for (const m of ['refreshPanel', 'refreshHud', 'refreshRegionList']) {
+for (const m of ['refreshPanel', 'refreshHud', 'refreshFactionInfo']) {
   const orig = App[m].bind(App);
   App[m] = (...a) => { counts.panel++; return orig(...a); };
 }
@@ -122,7 +124,7 @@ async function measure(label, mapFile, factionCount, opts) {
   App.game.factions.forEach(f => { f.ai = true; });   // 全托管，一回合能把一圈 AI 都跑完
   App.game.factions[0].ai = false;                     // 留一家手操，回合才会停
   counts = { draw: 0, panel: 0 };
-  counters.console = 0; counters.regionList = 0;
+  counters.console = 0; counters.factionInfo = 0;
   const t0 = Date.now();
   await App.endTurn(opts);
   const ms = Date.now() - t0;

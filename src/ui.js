@@ -29,6 +29,13 @@
       this.console = new global.GameConsole(this);
       if (global.SFX) global.SFX.init();
 
+      // 右侧趋势图 + 地图右上角小地图
+      this.chartMode = 'cells';   // 'cells' = 势力（格子数） / 'power' = 兵力（等级折算）
+      this.chart = global.LineChart
+        ? new global.LineChart(document.getElementById('chartCanvas')) : null;
+      this.minimap = global.Minimap
+        ? new global.Minimap(this, document.getElementById('minimapCanvas')) : null;
+
       if (global.DEFAULT_MAP) {
         try {
           this.loadGraph(global.GraphBuilder.fromJSON(global.DEFAULT_MAP), { seed: 20261205 });
@@ -57,6 +64,7 @@
 
       this.game = new global.Game(graph, this.cfg);
       this.renderer.attach(this.game);
+      this.wrapRenderer();
       this.renderer.view.selected = null;
       this.renderer.view.targets.clear();
 
@@ -69,11 +77,11 @@
       this.console.clear();
       this.game.logs.forEach(l => this.console.print(l.text, l.type));
       this.game.onLog = (entry) => {
-        // 快进时战报条数可能有几百条，逐条写 DOM（每条都要重排）纯属白费；
-        // 结束时 refreshAll 会一次性把战报面板刷新好，内容一条不少。
+        // 战报 UI 已经砍掉（日志全部留在 game.logs 里，可整份导出），
+        // 这里只需要把内容同步到控制台，再顺手刷一下趋势图
         if (this._quietLog) return;
         this.console.print(entry.text, entry.type);
-        this.scheduleLogRefresh();
+        this.scheduleTrendRefresh();
       };
       this.game.onEvent = (ev) => this.playSfx(ev);
 
@@ -248,28 +256,19 @@
         this.focusCurrent();
       });
 
-      // 战报：筛选 + 点条目定位到那个节点
-      const lf = document.getElementById('logFilter');
-      if (lf) {
-        lf.addEventListener('click', (e) => {
+      // 趋势图：势力 / 兵力 两个指标切换
+      const tabs = document.getElementById('chartTabs');
+      if (tabs) {
+        tabs.addEventListener('click', (e) => {
           const b = e.target.closest('.lf');
-          if (!b) return;
-          this.logFilter = b.dataset.f;
-          lf.querySelectorAll('.lf').forEach(x => x.classList.toggle('on', x === b));
-          this.refreshLog(true);
+          if (!b || !b.dataset.m) return;
+          this.chartMode = b.dataset.m;
+          tabs.querySelectorAll('.lf').forEach(x => x.classList.toggle('on', x === b));
+          this.refreshTrend();
         });
       }
-      const ev = document.getElementById('evlog');
-      if (ev) {
-        ev.addEventListener('click', (e) => {
-          const row = e.target.closest('.ev[data-node]');
-          if (!row || !this.game) return;
-          const id = +row.dataset.node;
-          if (!this.game.nodes[id]) return;
-          this.selectNode(id);
-          if (this.renderer.centerOnNode) this.renderer.centerOnNode(id);
-        });
-      }
+      const btnExport = document.getElementById('btnExportLog');
+      if (btnExport) btnExport.addEventListener('click', () => this.exportLogs());
 
       // 用户自己滚动（拖滚动条/触摸板）——节点模式下才有滚动条，同样算"自己掌镜"
       this.wrap.addEventListener('scroll', () => {
@@ -302,6 +301,20 @@
           const muted = global.SFX ? global.SFX.toggle() : true;
           btnSound.textContent = muted ? '🔇' : '🔊';
           btnSound.title = muted ? '音效已关闭' : '音效已开启';
+        });
+      }
+      const btnIcons = document.getElementById('btnIcons');
+      if (btnIcons && global.ICONS) {
+        const syncIcons = () => {
+          btnIcons.textContent = `${global.ICONS.badge} ${global.ICONS.label}`;
+          btnIcons.title = `当前图标：${global.ICONS.label}系 —— 点一下换成${global.ICONS.THEMES[global.ICONS.order[(global.ICONS.order.indexOf(global.ICONS.name) + 1) % global.ICONS.order.length]].label}系（只改显示，不改规则）`;
+        };
+        syncIcons();
+        btnIcons.addEventListener('click', () => {
+          global.ICONS.toggle();
+          syncIcons();
+          this.redraw();                 // 网格/节点两种渲染器都从 ICONS 现取图标，重画一次就全换了
+          if (this.minimap) { this.minimap.invalidate(); this.minimap.draw(); }
         });
       }
       document.getElementById('btnLoad').addEventListener('click', () => {
@@ -422,7 +435,7 @@
         this._paint = null;
         const n = this.game ? this.game.batchEnd() : 0;
         this.afterAction();
-        this.refreshLog();
+        this.refreshTrend();
         if (this.console && n) this.console.print(`批量调遣 ${n} 格（按 Ctrl+Z 可整笔撤回）`, 'sys');
       }
       if (this.canvas) this.canvas.style.cursor = this.batchMode ? 'crosshair' : '';
@@ -463,6 +476,8 @@
       if (!f || f.ai) return;
       if (ev.type === 'recruit' || ev.type === 'arrive') global.SFX.play('down');
       else if (ev.type === 'warehouse') global.SFX.play('killVillage');
+      else if (ev.type === 'build') global.SFX.play('buyCastle');
+      else if (ev.type === 'fortress') global.SFX.play('killCastle');
       else if (ev.type === 'kill') global.SFX.killByLevel(ev.level);
     },
 
@@ -550,7 +565,7 @@
 
           if (info.phase === 'done') {
             const t2 = Date.now();
-            this.refreshPanel();          // 内部已经带着 refreshRegionList
+            this.refreshPanel();          // 内部已经带着 refreshFactionInfo
             this.refreshHud();
             perf.ui += Date.now() - t2;
             const ms = this.aiDelay;                    // 停顿 1 秒，方便观察（快进时上面已经短路了）
@@ -576,7 +591,7 @@
         this.lastTurnPerf = perf;
         if (perf.fast) {
           this.console.print(`已跳过等待：这一回合没画中间过程，只跑了逻辑（${perf.game}ms）。` +
-            `新增 ${perf.logs} 条战报，见右侧「战报」。输入 perf 看明细。`, 'sys');
+            `新增 ${perf.logs} 条日志（都在 game.logs 里，「导出日志」可整份下载）。输入 perf 看明细。`, 'sys');
         }
       }
     },
@@ -598,7 +613,9 @@
       if (!g) return;
       const f = g.factions[g.current];
       f.ai = !f.ai;
-      this.console.print(`${f.name} 改为${f.ai ? ' AI 托管' : ' 手动操作'}`, 'sys');
+      // 玩家按「AI 托管」交出去的势力，一律交给经典模式（不跟着开局选的脚本/混合分配走）
+      f.forceAI = f.ai ? 'classic' : null;
+      this.console.print(`${f.name} 改为${f.ai ? ' AI 托管（经典模式）' : ' 手动操作'}`, 'sys');
       this.refreshHud();
     },
 
@@ -640,6 +657,7 @@
       this.refreshHud();
       this.refreshTargets();
       this.refreshPanel();
+      if (this.minimap) this.minimap.invalidate();
     },
 
     refreshTargets() {
@@ -675,55 +693,99 @@
     refreshAll() {
       this.refreshHud();
       this.refreshPanel();
-      this.refreshLog(true);
+      this.refreshTrend();
+      if (this.minimap) this.minimap.invalidate();
       // 不是 AI 跑动中时，把"当前该谁动"的领土也用金边标出来
       if (!this.busy && this.game) this.renderer.view.actingFaction = this.game.current;
       this.redraw();
     },
 
-    /* ---------------- 战报面板 ---------------- */
-    logFilter: 'all',
+    /* ---------------- 趋势图（势力 / 兵力） ---------------- */
 
-    /** 一条日志归到哪个筛选页：战事 / 经营 / 系统 */
-    logGroup(e) {
-      const k = e.kind || e.type;
-      if (['attack', 'warehouse', 'fortress', 'kill', 'split', 'eliminate', 'win', 'war'].indexOf(k) >= 0) return 'war';
-      if (['recruit', 'build', 'rout', 'debt', 'turn', 'merge', 'income'].indexOf(k) >= 0) return 'econ';
-      return 'sys';
+    /** 把渲染器的 draw 包一层：每次重绘后顺手刷小地图（缩放、拖动、选中都会走到这里） */
+    wrapRenderer() {
+      const r = this.renderer;
+      if (!r || r.__wrapped) return;
+      const orig = r.draw.bind(r);
+      const app = this;
+      r.draw = function () {
+        orig();
+        if (app.minimap) app.minimap.draw();
+      };
+      r.__wrapped = true;
     },
 
-    /** 战报刷新做一帧合并：AI 一口气打十几条也只重画一次 */
-    scheduleLogRefresh() {
-      if (!global.requestAnimationFrame) { this.refreshLog(false); return; }
-      if (this._logRaf) return;
-      this._logRaf = global.requestAnimationFrame(() => {
-        this._logRaf = 0;
-        this.refreshLog(false);
-      });
+    /** 折线图刷新合并到一帧：AI 一口气走几十步也只画一次 */
+    scheduleTrendRefresh() {
+      if (this.minimap) this.minimap.invalidate();
+      if (this._trendRaf) return;
+      const run = () => { this._trendRaf = 0; this.refreshTrend(); };
+      if (global.requestAnimationFrame) this._trendRaf = global.requestAnimationFrame(run) || 1;
+      else run();
     },
 
-    /** 重画战报。force=false 时只在用户没往上翻的情况下滚到底 */
-    refreshLog(force) {
-      const box = document.getElementById('evlog');
+    /** 重画折线图：势力 = 占了多少格，兵力 = 等级折算（1级1点…4级4点） */
+    refreshTrend() {
       const g = this.game;
-      if (!box || !g) return;
-      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
-      const f = this.logFilter;
-      const pool = g.logs.filter(e => f === 'all' || this.logGroup(e) === f);
-      const show = pool.slice(-400);   // 面板只画最近 400 条，全部内容仍在 game.logs 和存档里
-      const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      box.innerHTML = show.map(e => {
-        const col = e.faction != null ? g.factionColor(e.faction) : '#3b465a';
-        const cls = (e.type || 'info') + (e.kind === 'split' || e.kind === 'warehouse' ? ' hl' : '');
-        const clickable = e.node != null;
-        return `<div class="ev ${cls}"${clickable ? ` data-node="${e.node}" title="点击定位到这个节点"` : ''}>` +
-          `<span class="r">R${e.round == null ? '-' : e.round}</span>` +
-          `<i class="dot" style="background:${col}"></i>` +
-          `<span class="tx">${esc(e.text)}</span></div>`;
-      }).join('');
-      const cnt = document.getElementById('logCount');
-      if (cnt) cnt.textContent = `共 ${g.logs.length} 条` + (f === 'all' ? '' : ` · 选中 ${pool.length} 条`);
-      if (force || atBottom) box.scrollTop = box.scrollHeight;
+      if (!g || !this.chart) return;
+      const metric = this.chartMode || 'cells';
+      const fid = g.current;
+      const stats = g.stats || [];
+      const series = g.factions.map(f => ({
+        name: f.name,
+        color: f.color,
+        emphasis: f.id === fid,
+        values: stats.map(s => [s.round, (s[metric] && s[metric][f.id]) || 0])
+      })).filter(s => s.emphasis || s.values.some(v => v[1] > 0));
+
+      this.chart.draw(series, { metric, round: g.round });
+
+      const cap = document.getElementById('chartCap');
+      const cnt = document.getElementById('chartCount');
+      const last = stats[stats.length - 1];
+      const mine = last && last[metric] ? (last[metric][fid] || 0) : 0;
+      if (cnt) cnt.textContent = stats.length ? `第 ${stats[0].round}–${last.round} 回合` : '';
+      if (cap) {
+        const unit = metric === 'cells' ? '格' : '点兵力';
+        cap.textContent = `第 ${g.round} 回合 · ${g.factionName(fid)} ${mine} ${unit}`;
+      }
+    },
+
+    /* ---------------- 日志导出 ---------------- */
+
+    /** 把 game.logs 全量导出成一个 .txt（不截断、不筛选） */
+    exportLogs() {
+      const g = this.game;
+      if (!g) return null;
+      const d = new Date();
+      const p2 = n => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
+      const head = [
+        '「图」战报日志',
+        `导出时间：${d.toLocaleString('zh-CN')}`,
+        `当前回合：第 ${g.round} 回合 · ${g.factionName(g.current)}`,
+        `势力数：${g.factions.length}（存活 ${g.factions.filter(f => f.alive).length}）`,
+        `日志条数：${g.logs.length}`,
+        ''.padEnd(40, '-')
+      ];
+      const body = g.logs.map(e => `[R${String(e.round).padStart(3, ' ')}](${e.type || 'info'}) ${e.text}`);
+      const text = '\ufeff' + head.concat(body, ['']).join('\r\n');
+      const name = `图-战报-第${g.round}回合-${stamp}.txt`;
+      try {
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        if (this.console) this.console.print(`已导出日志：${name}（${g.logs.length} 条，${(text.length / 1024).toFixed(0)} KB）`, 'sys');
+      } catch (e) {
+        if (this.console) this.console.print('导出日志失败：' + e.message, 'bad');
+      }
+      return text;
     },
 
     refreshHud() {
@@ -793,42 +855,66 @@
         box.innerHTML = rows.join('<br>');
       }
 
-      this.refreshRegionList();
+      this.refreshFactionInfo();
     },
 
-    refreshRegionList() {
+    /** 选中格子属于哪家势力：这块「图」的收支 + 它是什么类型的 AI。
+     *  没选中任何格子时，退回显示"当前行动势力"。 */
+    refreshFactionInfo() {
       const g = this.game;
-      const list = document.getElementById('regionList');
-      const cnt = document.getElementById('regionCount');
-      const mine = g.regionsOf(g.current);
-      cnt.textContent = mine.length ? `共 ${mine.length}` : '';
-      list.innerHTML = '';
-      if (!mine.length) {
-        list.innerHTML = '<div class="muted" style="font-size:11px">本势力已无领土</div>';
+      const box = document.getElementById('factionInfo');
+      const tag = document.getElementById('factionTag');
+      if (!g || !box) return;
+      const sel = this.renderer.view.selected;
+      const id = sel == null ? null : sel;
+      const owner = id == null ? g.current : g.nodes[id].owner;
+      const r = id == null ? null : g.regionOf(id);
+
+      if (owner === null || owner === undefined) {
+        tag.textContent = '';
+        box.innerHTML = '<span class="muted">无主荒地：谁都能占，1 级兵就够</span>';
         return;
       }
-      for (const r of mine) {
+
+      const f = g.factions[owner];
+      const L = global.AILoader;
+      let aiName;
+      if (!f || !f.ai) aiName = '玩家操控';
+      else {
+        const n = L && L.nameFor ? L.nameFor(owner, f.forceAI) : null;
+        aiName = n || 'AI（脚本未知）';
+        if (f.forceAI) aiName += '（托管）';
+      }
+      tag.textContent = id == null ? '当前行动方' : '';
+
+      const rows = [];
+      rows.push(`<span class="k">势力</span> <span class="swatch" style="background:${g.factionColor(owner)}"></span>${g.factionName(owner)}` +
+        (owner === g.current ? ' <span class="tag">行动中</span>' : ''));
+      rows.push(`<span class="k">AI</span> ${aiName}`);
+
+      // 这块「图」的收支（用户最关心的那条）
+      if (r && r.faction !== null) {
         const u = g.upkeepOfRegion(r);
         const inc = r.nodes.length >= g.rules.incomeMinRegionSize ? r.nodes.length * g.rules.nodeIncome : 0;
-        const div = document.createElement('div');
-        div.className = 'ritem';
-        div.innerHTML =
-          `<span class="rid">${r.key}</span>` +
-          `<span class="tag">格${r.nodes.length}</span>` +
-          (r.warehouse ? `<b>${r.copper}</b>` : '<span class="tag" style="color:var(--warn)">无仓</span>') +
-          `<span class="spacer"></span>` +
-          `<span class="tag">兵${u.soldiers}/费${u.upkeep}</span>` +
-          `<span class="tag" style="color:${inc - u.upkeep >= 0 ? 'var(--good)' : 'var(--bad)'}">${inc - u.upkeep >= 0 ? '+' : ''}${inc - u.upkeep}</span>`;
-        div.title = r.warehouse ? '点击定位仓库' : '该图暂无仓库（地块被占满）';
-        div.style.cursor = 'pointer';
-        div.addEventListener('click', () => {
-          this.renderer.view.selected = r.warehouse ? r.warehouse.id : r.nodes[0];
-          this.refreshPanel();
-          this.refreshTargets();
-          this.scrollToNode(this.renderer.view.selected);
-        });
-        list.appendChild(div);
+        const net = inc - u.upkeep;
+        rows.push(`<span class="k">图</span> <code>${r.key}</code> · 格 ${r.nodes.length}`);
+        rows.push(`<span class="k">收支</span> 收入 ${inc} − 军费 ${u.upkeep} = ` +
+          `<b style="color:${net >= 0 ? 'var(--good)' : 'var(--bad)'}">${net >= 0 ? '+' : ''}${net}</b> /回合`);
+        rows.push(`<span class="k">库存</span> ${r.copper} 铜钱` + (r.warehouse ? '' : ' <span style="color:var(--warn)">（无仓）</span>') +
+          (net < 0 ? ` · 还能撑 ${Math.max(0, Math.floor(r.copper / -net))} 回合` : ' · 收支为正，不会破产'));
+        const c = g.soldierCounts(r);
+        rows.push(`<span class="k">兵力</span> 1×${c[1]} 2×${c[2]} 3×${c[3]} 4×${c[4]}（费 ${u.soldiers} 兵）`);
+      } else if (r) {
+        rows.push(`<span class="k">图</span> <code>${r.key}</code> · 格 ${r.nodes.length}`);
       }
+
+      // 这家在全场的盘子
+      const all = g.regionsOf(owner);
+      const nodes = all.reduce((a2, x) => a2 + x.nodes.length, 0);
+      const men = all.reduce((a2, x) => a2 + g.upkeepOfRegion(x).soldiers, 0);
+      const gold = all.reduce((a2, x) => a2 + x.copper, 0);
+      rows.push(`<span class="k">全场</span> ${all.length} 个图 · ${nodes} 格 · ${men} 兵 · ${gold} 铜钱`);
+      box.innerHTML = rows.join('<br>');
     },
 
     /* ---------------- 视图 ---------------- */

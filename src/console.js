@@ -88,6 +88,17 @@
 
       try {
         const out = this.dispatch(cmd, args);
+        // 少数命令要等异步加载（aichance 切到混合模式时要按需加载全部脚本）
+        if (out && typeof out.then === 'function') {
+          out.then(v => {
+            if (v) String(v).split('\n').forEach(line => this.print(line));
+            this.print('');
+          }).catch(err => {
+            this.print('错误：' + err.message, 'bad');
+            this.print('');
+          });
+          return;
+        }
         if (out) String(out).split('\n').forEach(line => this.print(line));
       } catch (err) {
         this.print('错误：' + err.message, 'bad');
@@ -117,12 +128,18 @@
             '  delay <毫秒>              设置 AI 行动之间的停顿（0 = 不停）',
             '  undo                      撤回一步',
             '  log 50                    打印最近 50 条战报（不带数字 = 30 条）',
+            '  exportlog                 把全部战报导出成 .txt（日志不再截断，全部保留）',
             '  perf                      上一回合的耗时明细（逻辑 / 界面 / 重算次数）',
             '  save                      导出存档（一个自包含的 .json，Ctrl+S 也行）',
             '  load                      读档（用顶栏按钮，或把存档拖进窗口）',
             '  ai | ai on|off|me         AI 托管开关',
             '  play <势力名>             把某家势力改为「我来操控」（play 光）',
             '  aifile                    这一局用的是哪个 AI 脚本（混合模式列出各势力的）',
+            '  aichance [脚本 权重 …] [apply]  批量调各个 AI 在下一局的出场权重（不重开；加 apply 立刻重开）',
+            '                            aichance                    看现状',
+            '                            aichance builder 0 bullyfort 2   一次改两个，攒着',
+            '                            aichance apply              按新权重重开',
+            '                            aichance reset              全部改回 1',
             '  flag links                显示/隐藏无向图连边',
             '  seed <数字>               用指定种子重开',
             '  game [=] <数字>           立刻重开一局，指定初始势力数（game=6）',
@@ -151,6 +168,10 @@
           const list = g.logs.slice(-n);
           if (!list.length) return '还没有战报';
           return list.map(e => `[R${e.round}] ${e.text}`).join('\n');
+        }
+
+        case 'exportlog': case 'logfile': {
+          return app.exportLogs() ? '' : '当前没有对局';
         }
 
         case 'perf': {
@@ -251,6 +272,7 @@
           }
           if (!f) return `没有叫「${who}」的存活势力。现在活着的有：${alive.map(x => x.name).join(' ')}`;
           f.ai = false;
+          f.forceAI = null;
           app.refreshHud();
           const mine = g.factions.filter(x => !x.ai && x.alive).map(x => x.name);
           return `${f.name} 改为 手动操作。你现在操控：${mine.join('、') || '无'}`;
@@ -261,9 +283,15 @@
             const list = g.factions.filter(f => f.ai).map(f => f.name);
             return `AI 托管中：${list.length} 个势力`;
           }
-          if (who === 'off') { g.factions.forEach(f => f.ai = false); app.refreshHud(); return '全部改为手动'; }
-          if (who === 'on') { g.factions.forEach(f => f.ai = true); app.refreshHud(); return '全部交给 AI'; }
-          if (who === 'me') { g.factions[g.current].ai = !g.factions[g.current].ai; app.refreshHud(); return `${g.factionName(g.current)} → ${g.factions[g.current].ai ? 'AI' : '手动'}`; }
+          if (who === 'off') { g.factions.forEach(f => { f.ai = false; f.forceAI = null; }); app.refreshHud(); return '全部改为手动'; }
+          if (who === 'on') { g.factions.forEach(f => { f.ai = true; f.forceAI = 'classic'; }); app.refreshHud(); return '全部交给 AI（经典模式）'; }
+          if (who === 'me') {
+            const f = g.factions[g.current];
+            f.ai = !f.ai;
+            f.forceAI = f.ai ? 'classic' : null;   // 手动交回 AI：固定用经典模式
+            app.refreshHud();
+            return `${g.factionName(g.current)} → ${f.ai ? 'AI（经典模式）' : '手动'}`;
+          }
           return '用法：ai | ai on | ai off | ai me';
         }
         case 'aifile': case 'whosai': {
@@ -273,6 +301,9 @@
           const few = g.factions.slice(0, 8).map(f => `${f.name}→${L.nameFor(f.id) || '?'}`);
           out.push('前几个势力：' + few.join('  '));
           return out.join('\n');
+        }
+        case 'aichance': case 'chance': case 'aiweight': {
+          return this.cmdAiChance(a);
         }
         case 'flag': {
           const k = a[0];
@@ -314,6 +345,144 @@
         default:
           return `未知命令：${cmd}（输入 help）`;
       }
+    }
+
+    /* ---------------- aichance：调出场概率 ---------------- */
+    /** 按 id / 全名 / 名字片段找脚本（片段唯一才算数） */
+    matchScripts(key) {
+      const all = global.AI_SCRIPTS || [];
+      const k = String(key).toLowerCase();
+      const byId = all.filter(s => s.id.toLowerCase() === k);
+      if (byId.length) return byId;
+      const byName = all.filter(s => s.name === key);
+      if (byName.length) return byName;
+      return all.filter(s => s.name.indexOf(key) >= 0 || s.name.toLowerCase().indexOf(k) >= 0 || s.id.toLowerCase().indexOf(k) >= 0);
+    }
+
+    /** 出场概率表（一行一个脚本；带 * 的是改了但还没生效的） */
+    oddsTable() {
+      const L = global.AILoader;
+      const rows = L.odds();
+      const pend = L.pending();
+      // 这一局实际在用的概率：混合看坑位表，单一就是选中的那一条
+      const liveP = (id) => {
+        if (L.mode === 'mix' && L._order && L._order.length) {
+          return L._order.filter(x => x === id).length / L._order.length;
+        }
+        if (L.mode === 'single' && L._orderOnly) return L._orderOnly.id === id ? 1 : 0;
+        return null;
+      };
+      const out = [L.mode === 'single'
+        ? '各 AI 的出场概率（现在是单一模式，权重只影响「切到随机混合」之后）：'
+        : '各 AI 的出场概率 —— 下局=按当前权重，本局=上面这一局实际分到的：'];
+      for (const o of rows) {
+        const raw = (L._applied && L._applied[o.id] != null) ? L._applied[o.id] : L.defaultWeight(o.id);
+        const appliedW = Math.max(0, Math.min(99, raw | 0));
+        const dirty = o.w !== appliedW;
+        const lp = liveP(o.id);
+        const live = dirty && lp != null ? `（本局 ${(lp * 100).toFixed(1)}%）` : '';
+        out.push(`  ${dirty ? ' *' : '  '} 权重 ${String(o.w).padStart(2)} · 下局出场 ${(o.p * 100).toFixed(1).padStart(5)}% ${live} ${o.name}（${o.id}）`);
+      }
+      if (pend) out.push('  * = 改过但还没生效，输入 aichance apply 重开一局让它生效');
+      out.push('改法：aichance <脚本> <权重> [<脚本> <权重> …]  —— 可以一次改好几个，改完不重开');
+      out.push('      aichance apply = 按现在的权重立刻重开 ／ aichance reset = 全部改回 1');
+      return out.join('\n');
+    }
+
+    /** 一次把改过的权重落到"下一局"（需要时顺手从单一模式切到混合） */
+    _applyChance() {
+      const L = global.AILoader, app = this.app;
+      const go = async () => {
+        const switched = L.mode !== 'mix';
+        if (switched) await L._start(global.AI_SCRIPTS.slice());
+        else L.reshuffle();
+        app.restart();
+        const g2 = app.game;
+        const top = L.odds().filter(o => o.w > 0)
+          .sort((x, y) => y.w - x.w)
+          .map(o => `${o.name} ${(o.p * 100).toFixed(0)}%`)
+          .join(' · ');
+        return [
+          (switched ? '（已从单一模式切到随机混合）\n' : '') +
+            `已按当前权重重开一局：第 1 回合，${g2.factions.length} 家势力`,
+          `出场概率：${top}`
+        ].join('\n');
+      };
+      return go();
+    }
+
+    /** aichance 的三种用法：
+     *    aichance                          看现状
+     *    aichance <脚本> <权重> […]         批量改权重（不重开，攒着）
+     *    aichance apply | reset | reset apply
+     *  权重 0 = 这一局彻底不出场；调高只是"更常见"，不是保证出现。
+     *  脚本可以写 id（builder），也可以写名字里能唯一定位到的一段（爆兵）。 */
+    cmdAiChance(a) {
+      const L = global.AILoader;
+      if (!L || !global.AI_SCRIPTS) return 'AI 选择器没加载（src/ai-loader.js）';
+      if (!a.length) return this.oddsTable();
+
+      // 先摘出关键字，剩下的按"名字 … 数字"配对
+      let doApply = false, doReset = false;
+      const toks = [];
+      for (const t of a) {
+        const k = String(t).toLowerCase();
+        if (k === 'apply' || k === 'go' || k === 'now') doApply = true;
+        else if (k === 'reset' || k === 'clear' || k === 'default') doReset = true;
+        else toks.push(t);
+      }
+
+      if (!toks.length) {
+        if (doReset) L.resetWeights();
+        if (doApply) return this._applyChance();
+        if (doReset) return '已把全部 AI 的权重恢复出厂配比（还没重开）。输入 aichance apply 按新配比重开一局。';
+        return this.oddsTable();
+      }
+
+      // 配对：一段名字后面必须紧跟一个 0~99 的数字
+      const pairs = [];
+      let buf = [];
+      for (const t of toks) {
+        if (/^\d+$/.test(t)) {
+          const key = buf.join(' ').trim();
+          if (!key) return `数字 ${t} 前面没有脚本名。\n` + this.oddsTable();
+          const n = parseInt(t, 10);
+          if (n > 99) return `权重上限 99（你写了 ${n}）。`;
+          pairs.push([key, n]);
+          buf = [];
+        } else buf.push(t);
+      }
+      if (buf.length) return `「${buf.join(' ')}」后面没跟权重。用法：aichance <脚本> <权重>\n` + this.oddsTable();
+
+      // 先把所有脚本名解析完，有一个不对就整体不动（免得改了一半）
+      const plan = [];
+      const bad = [];
+      for (const [key, n] of pairs) {
+        const hits = this.matchScripts(key);
+        if (hits.length === 1) plan.push([hits[0], n]);
+        else if (!hits.length) bad.push(`没有叫「${key}」的脚本`);
+        else bad.push(`「${key}」对上了 ${hits.length} 个：` + hits.map(s => `${s.name}（${s.id}）`).join('、'));
+      }
+      if (bad.length) return bad.join('\n') + '\n' + this.oddsTable();
+
+      // 全设成 0 会开不出局 → 拒绝，不改
+      const before = Object.assign({}, L.weights);
+      if (doReset) L.resetWeights();          // reset 先做，后面写的具体权重照样覆盖它
+      for (const [s, n] of plan) L.setWeight(s.id, n);
+      if (L.odds().every(o => o.w === 0)) {
+        L.weights = before;
+        return '这样会把所有脚本都设成 0（会开不出局），没有改动。';
+      }
+
+      const head = (doReset ? '已把全部权重恢复出厂配比\n' : '') +
+        '已改：' + plan.map(([s, n]) => `${s.name} → ${n}`).join('，') + '\n';
+
+      if (doApply) {
+        const p = this._applyChance();
+        return typeof p === 'string' ? head + p : p.then(v => head + v);
+      }
+
+      return head + '（还没生效，当前这局不变）\n输入 aichance apply 按新权重重开一局；想看概率输入 aichance';
     }
 
     parseNode(a) {
