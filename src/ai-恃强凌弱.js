@@ -30,6 +30,14 @@
 
     W(k) { const v = this.w[k]; return v == null ? 0 : v; }
 
+    /** 打仓库的价值系数：对方仓库 0 铜钱 → warehouseFloor 倍；攒到 warehouseCopperRef 铜钱 → 1.0 倍 */
+    warehouseMul(t) {
+      const ref = this.W('warehouseCopperRef') || 1;
+      const floor = this.W('warehouseFloor');
+      const copper = Math.max(0, (t && t.treasury) || 0);
+      return floor + Math.min(1, copper / ref) * (1 - floor);
+    }
+
     /* ---------------- 主流程 ---------------- */
     playTurn() {
       if (!this.game.regionsOf(this.fid).length) return { summary: '无领土' };
@@ -262,7 +270,8 @@
       }
       if (t.building === 'warehouse') {                              // 打仓库：钱蒸发 + 断图
         meta.wh = true;
-        sc += this.W('warehouse') * prey;
+        meta.whMul = this.warehouseMul(t);
+        sc += this.W('warehouse') * prey * meta.whMul;
       } else if (t.building === 'fortress') {
         // 拆堡垒 = 干掉一个 2 级小兵的价值（同一套 killSoldier × 软柿子系数 公式，兵级固定 2）
         sc += this.W('killSoldier') * 2 * prey;
