@@ -144,6 +144,7 @@
             '  seed <数字>               用指定种子重开',
             '  game [=] <数字>           立刻重开一局，指定初始势力数（game=6）',
             '  restart                   重开（势力数用默认值）',
+            '  civilwar | 内战           全面内战：全图随机二分给黑/白两家，初始铜钱 0',
             '  clear                     清屏'
           ].join('\n');
 
@@ -320,6 +321,16 @@
           return `已用种子 ${s} 重开`;
         }
         case 'restart': app.restart(); return '已重开';
+
+        case 'civilwar': case 'civil': case '内战': {
+          if (!this.game) return '还没有对局';
+          this.game.startCivilWar();
+          this.clear();
+          this.game.logs.forEach(l => this.print(l.text, l.type));
+          app.refreshAll();
+          app.focusCurrent();
+          return '全面内战开始：黑 vs 白，全图随机二分，初始铜钱 0';
+        }
 
         case 'game': {
           // game | game=6 ：立刻重开一局，指定初始势力数

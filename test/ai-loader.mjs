@@ -91,7 +91,8 @@ console.log('\n▶ 混合模式：每个势力稳定分到一个脚本');
     if (!nm) stable = false;
   }
   ok(stable, '同一势力每次问都拿到同一个类、有名字');
-  ok(seen.size === AI_SCRIPTS.length, `${wantLen} 个势力覆盖了全部 ${seen.size} 个脚本`);
+  const active = AI_SCRIPTS.filter(s => L.weightOf(s.id) > 0);   // 权重 0 的脚本这一局不出场，不要求覆盖
+  ok(seen.size === active.length, `${wantLen} 个势力覆盖了 ${seen.size} 种脚本（权重 0 的不出场）`);
   const names = [];
   for (let fid = 0; fid < 5; fid++) names.push(`${fid}:${L.nameFor(fid)}`);
   console.log('    ' + names.join('  '));
@@ -143,7 +144,8 @@ console.log('\n▶ 接进游戏：混合模式下每个势力真的跑不同的�
     try { game.runAI(f.id); } catch (e) { err = e; }
   }
   ok(!err, `${N} 个势力各跑一回合没有抛错` + (err ? '：' + err.message : ''));
-  ok(used.size === AI_SCRIPTS.length, `${N} 个势力用到了 ${used.size} 种不同的 AI`);
+  const active2 = AI_SCRIPTS.filter(s => c.AILoader.weightOf(s.id) > 0);
+  ok(used.size === active2.length, `${N} 个势力用到了 ${used.size} 种不同的 AI（权重 0 的不出场）`);
   const tags = new Set(game.logs.filter(l => /^\[AI·/.test(l.text)).map(l => l.text.slice(0, l.text.indexOf(']') + 1)));
   ok(tags.size >= 2, `战报里能看出是哪套 AI：${Array.from(tags).join(' ')}`);
 }
