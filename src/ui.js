@@ -881,7 +881,7 @@
       let aiName;
       if (!f || !f.ai) aiName = '玩家操控';
       else {
-        const n = L && L.nameFor ? L.nameFor(owner, f.forceAI) : null;
+        const n = L && L.nameFor ? L.nameFor(owner, f.forceAI || f.aiId) : null;
         aiName = n || 'AI（脚本未知）';
         if (f.forceAI) aiName += '（托管）';
       }
