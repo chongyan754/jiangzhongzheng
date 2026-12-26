@@ -1,16 +1,15 @@
 /* 复古版（规格复刻）回归：node test/retro-spec.mjs
  *
- * 钉住这套 AI 的基本可用性与保守性格（对照经典模式）：
+ * 钉住这套 AI 的基本可用性与进攻活跃度（对照经典模式）：
  *   · 无头跑完若干回合不抛错，有存活势力 / 有兵 / 有领土；
- *   · 同种子下库存比经典模式更高（保留现金、不乱花钱）；
- *   · 兵以 1 级为主（保守堆量，不轻易出高级兵）。
- * 性格指标这里只做宽松断言，具体兵种构成可对照 tools/diag-ai.mjs 人工核对。
+ *   · 会主动歼兵、破仓（不是缩在家里攒钱修堡）；
+ *   · 能升级出 2 级主力兵（不被 1 级兵预算卡住，啃得动前线）；
+ * 性格指标这里只做宽松断言，具体兵种构成可对照 test/_tmp.mjs 人工核对。
  */
 import fs from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROUNDS = 40;
 const SEEDS = [2026, 7, 99];
@@ -40,7 +39,9 @@ function run(aiFile, seed) {
   for (const n of g.nodes) { if (n.soldier) { lv[n.soldier]++; soldiers++; } if (n.owner !== null) owned++; }
   for (const r of g.regions) if (r.faction !== null) copper += r.copper;
   const alive = new Set(g.nodes.filter(n => n.owner !== null).map(n => n.owner)).size;
-  return { lv, copper, soldiers, owned, alive };
+  const kinds = {};
+  for (const l of g.logs) kinds[l.kind] = (kinds[l.kind] || 0) + 1;
+  return { lv, copper, soldiers, owned, alive, kill: kinds.kill || 0, wh: kinds.warehouse || 0 };
 }
 
 let fails = 0;
@@ -54,10 +55,11 @@ retro.forEach((r, i) => {
   ok(r.alive > 0 && r.soldiers > 0 && r.owned > 0, `种子 ${SEEDS[i]}：复古版存活 ${r.alive} 家、兵 ${r.soldiers}、领土 ${r.owned}`);
 });
 
-console.log('--- 保守性格（对照经典） ---');
+console.log('--- 进攻活跃度（对照经典） ---');
 retro.forEach((r, i) => {
-  ok(r.copper >= classic[i].copper, `种子 ${SEEDS[i]}：复古版库存 ${r.copper} ≥ 经典 ${classic[i].copper}（更攒钱）`);
-  ok(r.lv[1] > 0, `种子 ${SEEDS[i]}：复古版以 1 级兵为主（${r.lv[1]} 个 1 级）`);
+  ok(r.kill >= 150, `种子 ${SEEDS[i]}：复古版主动歼兵 ${r.kill}（经典 ${classic[i].kill}）`);
+  ok(r.wh >= 60, `种子 ${SEEDS[i]}：复古版破仓 ${r.wh}（经典 ${classic[i].wh}）`);
+  ok(r.lv[2] >= r.lv[1], `种子 ${SEEDS[i]}：复古版 2 级主力（${r.lv[2]} 个）不少于 1 级（${r.lv[1]} 个）`);
 });
 
 console.log(fails ? `\n${fails} 项失败 ❌` : '\n复古版规格测试通过 ✅');
