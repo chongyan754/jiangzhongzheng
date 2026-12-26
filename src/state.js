@@ -145,6 +145,34 @@
       this.beginTurn(true);
     }
 
+    /** 全面内战：清空整张地图，所有可占领格随机分给「黑」「白」两家。
+     *  纯色全黑 / 全白、名字就叫「黑」「白」、初始库存铜钱 0；仓库由 recompute 兜底自动补。
+     *  黑（0 号）由玩家操控，白（1 号）交 AI。 */
+    startCivilWar() {
+      for (const n of this.nodes) {
+        n.owner = NEUTRAL; n.building = null; n.soldier = 0;
+        n.acted = false; n.treasury = 0; n.regionKey = null;
+      }
+      this.factions = [
+        { id: 0, name: '黑', color: '#000000', alive: true, ai: false },
+        { id: 1, name: '白', color: '#ffffff', alive: true, ai: true }
+      ];
+      for (const n of this.nodes) {
+        n.owner = this.rng() < 0.5 ? 0 : 1;
+      }
+      this.current = 0;
+      this.round = 1;
+      this.history = [];
+      this.logs = [];
+      this.stats = [];
+      this.graves = [];
+      this.turnId = 0;
+      this.over = false;
+      this.recompute();
+      this.log(`全面内战：全图随机分给「黑」「白」两家，初始铜钱 0`, 'sys');
+      this.beginTurn(true);
+    }
+
     /** 随机取若干组互不重叠的相邻格 */
     _placeStartingPairs(count, size) {
       const used = new Set();

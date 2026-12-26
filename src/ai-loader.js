@@ -63,6 +63,18 @@
       name: '恃强凌弱 · 筑堡',
       desc: '恃强凌弱（挑软柿子捏）+ 收尾修堡垒（贴着敌人的格子，每回合最多 1 座）',
       path: 'src/ai-恃强凌弱-筑堡.js'
+    },
+    {
+      id: 'retro',
+      name: '复古版',
+      desc: '按 Slay 最高难度规格映射复刻：全局最优、每轮落一子、保留现金攒兵，打分只看当前格和邻居',
+      path: 'src/ai-复古版.js'
+    },
+    {
+      id: 'supreme',
+      name: '至尊版',
+      desc: '占位脚本（暂照搬经典模式，权重 0 不出场）；后续只换这个 js 里的逻辑即可',
+      path: 'src/ai-至尊版.js'
     }
   ];
 
@@ -75,7 +87,9 @@
     knight: 10,
     mass: 10,
     bully: 10,
-    bullyfort: 1
+    bullyfort: 1,
+    retro: 1,        // 复古版：和三套筑堡版同权重（各 1 个坑）
+    supreme: 0       // 至尊版：占位，暂不出场
   };
 
   const MIX = {

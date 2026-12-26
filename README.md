@@ -62,12 +62,13 @@
 | 点击右侧「势力」面板 | 选中格子后显示那家势力的 AI 类型和这块「图」的收支；没选格子时显示当前行动方 |
 | 「存档」/ `Ctrl+S` | 把当前整局导出成一个 `.json` 文件（下载） |
 | 「读档」/ 把文件拖进窗口 | 读回存档；也能塞普通地图文件，按内容自动分辨 |
+| `civilwar` / `内战` | 全面内战：清空全图，所有可占领格随机二分给「黑」「白」两家（纯黑 / 纯白、名字黑 / 白、初始铜钱 0），黑由玩家操控、白交 AI |
 
 > 「重开」按钮已隐藏，想重开直接刷新页面（控制台 `restart` / `seed 123` 仍然可用）。
 
 右下角控制台支持命令：`help`、`status`、`ls`、`node 3 4`、`alert 3 4`、
 `recruit 2`、`build`、`move 1 1 2 2`、`end`、`end fast`、`autoskip on|off`、`delay 500`、`undo`、`flag links`、
-`save`、`load`、`exportlog`、`log 50`、`perf`、`aichance`、`seed 123`、`game=6`、`restart`、`clear`。
+`save`、`load`、`exportlog`、`log 50`、`perf`、`aichance`、`seed 123`、`game=6`、`restart`、`civilwar`、`clear`。
 （`game=6` = 立刻重开一局、6 个初始势力；`aichance builder 0 bullyfort 2` = 先把这两个 AI 的权重改好但不重开，
 再 `aichance apply` 才重开一局）
 
@@ -214,6 +215,8 @@ src/ai-经典模式-骑士.js     AI 脚本 ④（最早的一版）
 src/ai-经典模式-海量小兵.js AI 脚本 ⑤
 src/ai-恃强凌弱.js         AI 脚本 ⑥（挑软柿子，测试脚本指向它）
 src/ai-恃强凌弱-筑堡.js     AI 脚本 ⑦（恃强凌弱 + 收尾筑堡，每回合最多 1 座）
+src/ai-复古版.js            AI 脚本 ⑧（按 Slay 最高难度规格映射复刻，全局最优 · 每轮落一子 · 保留现金）
+src/ai-至尊版.js            AI 脚本 ⑨（占位，照搬经典模式，权重 0 不出场；后续只换这个文件）
 src/render.js           网格模式渲染器（GridRenderer：相机 + 横条合并 + LOD）
 src/render-graph.js     节点模式渲染器（GraphRenderer：圆点 + 粗连线）
 src/minimap.js          右上角小地图（缩略势力分布 + 视野框 + 点击定位）
@@ -250,6 +253,8 @@ test/ai-fortress-value.mjs 七套 AI 怎么给堡垒估值（全等于干掉 2 �
 test/fortress-decay.mjs 堡垒每回合 3% 自然垮塌
 test/ui-viz.mjs         小地图 / 折线图
 test/ui-chance.mjs      控制台 aichance（权重 + 立刻重开）
+test/civilwar.mjs       全面内战：黑/白随机二分、纯色黑/白、初始铜钱 0
+test/save-ai-type.mjs   存档保存 AI 类型 + 老存档从日志兜底恢复
 tools/gen-names.mjs     从 8000.o 生成 src/names.js
 ```
 
@@ -435,6 +440,19 @@ AI 只调用 `targetsFor / canMove / move / recruit`（筑堡版额外调 `build
 警戒覆盖：`coverageGain()` 只看"真正提升了警戒的格子数"，仓库(1)/堡垒(2)/小兵(等级)的既有警戒都算在里面，
 最多算到挡住敌人所需的等级，不会给同一格重复计分。它现在只用在**小兵站位**上（`coverGain = 5`）。
 
+### 复古版（`src/ai-复古版.js`，id `retro`）
+
+按《Slay 最高难度 AI 实现规格》映射复刻：无搜索 / 前瞻 / 随机，同一局面打出同一个动作；
+全盘只挑得分最高的一个动作执行，执行后整盘重扫（每轮落一子），严格大于才替换、平局保留先到的。
+打分照规格通道 B 量表：相邻己方格 +20/格、邻格敌兵 1 级 +20 / >1 级 +100、
+目标有兵或建筑 +100 / 空地 +20、邻格己方仓库 +50、≥2 己方邻格 +50、动作档系数 [100,90,80,70]；
+并保留现金（招兵后留 3 铜钱），比经典版更攒着钱。出厂权重 1（和三套筑堡版同坑）。
+
+### 至尊版（`src/ai-至尊版.js`，id `supreme`）
+
+占位脚本，目前整份照搬经典模式；出厂权重 **0**，混合模式不会出场。
+后续写专属逻辑时只改这个文件即可，外围注册 / 存档 / 权重都不用动。
+
 ### 筑堡 AI（`src/ai-经典模式-筑堡.js`）
 
 **和「经典模式」逐字节相同，只加了一段收尾：**
@@ -528,7 +546,7 @@ aichance reset                                # 全部回出厂配比（别名 c
 所以每个坑的概率依旧相等、同一势力整局不变。`node test/ui-chance.mjs` 钉住了这些行为。
 
 **想让概率回到"全部相等"**：`aichance reset` 只回到出厂配比（海量小兵占大头），
-要等概率得把七套都显式写成同一个数，比如 `aichance classic 1 builder 1 swarm 1 knight 1 mass 1 bully 1 bullyfort 1 apply`。
+要等概率得把九套都显式写成同一个数，比如 `aichance classic 1 builder 1 swarm 1 knight 1 mass 1 bully 1 bullyfort 1 retro 1 supreme 1 apply`。
 
 **想少让 AI 修堡垒**：出厂配比里三套筑堡已经压到各 1/132，还想更低就写 0：
 `aichance builder 0 swarm 0 bullyfort 0 apply` —— 剩下的坑位按原比例摊给另外四套。
@@ -693,7 +711,7 @@ Node 里测的只是逻辑。浏览器还要画布重绘和面板重排，一回
 - **AI**：每个 `src/ai-*.js` 都是一个独立的"评分 + 选最优"回合执行器，`Game.runAI(fid)` 是唯一入口。
   开局时 `src/ai-loader.js` 弹框让你选一个，或者选"随机混合"——
   这时所有脚本都会加载，每个势力按 `fid % 坑位数` 固定分到其中一个（重开一局重新洗牌）。
-  现在一共 7 套：经典模式 / 筑堡 / 筑堡爆兵 / 骑士 / 海量小兵 / 恃强凌弱 / 恃强凌弱 · 筑堡。
+  现在一共 9 套：经典模式 / 筑堡 / 筑堡爆兵 / 骑士 / 海量小兵 / 恃强凌弱 / 恃强凌弱 · 筑堡 / 复古版 / 至尊版（权重 0 不出场）。
   出场概率由 `AI_SCRIPTS` 下面的 `DEFAULT_WEIGHTS`（出厂配比 10/1/1/10/99/10/1，共 132 个坑）决定，
   想改概率用控制台 `aichance`（见上面「调某个 AI 的出场概率」）。
   加一个新 AI：把文件放进 `src/`，在 `ai-loader.js` 顶部的 `AI_SCRIPTS` 里加一行 `{id, name, desc, path}` 就有选项了。
