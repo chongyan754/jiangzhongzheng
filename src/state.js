@@ -543,7 +543,12 @@
         turnId: this.turnId,
         over: this.over,
         rngState: this.rng && this.rng.getState ? this.rng.getState() : 0,
-        factions: this.factions.map(f => ({ name: f.name, color: f.color, alive: f.alive, ai: f.ai, forceAI: f.forceAI || undefined })),
+        // 每个势力本局绑定的 AI 脚本 id（混合模式分配结果也一起存，读档后不再被重新洗牌改掉）
+        factions: this.factions.map((f, i) => ({
+          name: f.name, color: f.color, alive: f.alive, ai: f.ai,
+          forceAI: f.forceAI || undefined,
+          aiId: (global.AILoader && global.AILoader.idFor && global.AILoader.idFor(i, f.forceAI)) || undefined
+        })),
         nodes: {
           owner: this.nodes.map(x => x.owner),
           building: this.nodes.map(x => B[x.building] || 0),
@@ -593,7 +598,8 @@
         color: f.color || '#888',
         alive: f.alive !== false,
         ai: !!f.ai,
-        forceAI: f.forceAI || undefined      // 玩家点「AI 托管」接管的势力：固定用这套 AI
+        forceAI: f.forceAI || undefined,      // 玩家点「AI 托管」接管的势力：固定用这套 AI
+        aiId: f.aiId || undefined             // 本局分配到的 AI 脚本 id（老存档没有时再从日志兜底解析）
       }));
       this.round = (data.round | 0) || 1;
       this.current = Math.min(Math.max(0, data.current | 0), Math.max(0, this.factions.length - 1));
@@ -619,8 +625,29 @@
       });
       if (this.rng && this.rng.setState) this.rng.setState(data.rngState | 0);
 
+      this._recoverAiIdsFromLogs();
       this.recompute();
       return this;
+    }
+
+    /** 老存档兼容：旧版没存 AI 脚本 id，这里从战报日志里的 `[AI·<脚本名>] <势力名>：…`
+     *  反查每家用的是哪套 AI，尽量补回来；解析不出的保持原样（回退到当前页面的分配结果）。
+     *  已经被玩家托管（forceAI）的势力不覆盖。 */
+    _recoverAiIdsFromLogs() {
+      const scripts = global.AI_SCRIPTS || [];
+      if (!scripts.length || !this.logs.length) return;
+      const nameToId = new Map(scripts.map(s => [s.name, s.id]));
+      const nameToFid = new Map(this.factions.map((f, i) => [f.name, i]));
+      const re = /^\[AI·(.+?)\]\s+(.+?)(?:[：:]| 出错)/;
+      for (const l of this.logs) {
+        const m = re.exec(l.text || '');
+        if (!m) continue;
+        const aiId = nameToId.get(m[1].trim());
+        const fid = nameToFid.get(m[2].trim());
+        if (aiId == null || fid == null) continue;
+        const f = this.factions[fid];
+        if (f && f.ai && !f.forceAI && !f.aiId) f.aiId = aiId;
+      }
     }
 
     /** 记一步历史。faction / turnId 用于限制"只能撤回本回合自己的操作"。
@@ -828,10 +855,12 @@
      *  混合模式下，每个势力用到的 AIPlayer 类由 AILoader 决定（fid 固定分配）。 */
     runAI(fid) {
       const L = global.AILoader;
-      const forced = this.factions[fid] && this.factions[fid].forceAI;
-      const Cls = (L && L.classFor && L.classFor(fid, forced)) || global.AIPlayer;
+      const f = this.factions[fid];
+      // 托管绑定（forceAI）优先；否则用存档/本局分配的 aiId，都没有再回退 loader 的当前分配
+      const bound = (f && (f.forceAI || f.aiId)) || undefined;
+      const Cls = (L && L.classFor && L.classFor(fid, bound)) || global.AIPlayer;
       if (!Cls) return null;
-      const tag = (L && L.nameFor && L.nameFor(fid, forced)) || 'AI';
+      const tag = (L && L.nameFor && L.nameFor(fid, bound)) || 'AI';
       try {
         const ai = new Cls(this, fid);
         const res = ai.playTurn();

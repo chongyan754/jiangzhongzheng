@@ -219,17 +219,20 @@
       return this.classes[id] || global.AIPlayer;
     },
 
+    /** 这个势力的 AI 脚本 id（存档保存 / 读档恢复用）。
+     *  forceId：势力被玩家「AI 托管」接管时写死的脚本 id（比如 'classic'） */
+    idFor(fid, forceId) {
+      if (forceId) return forceId;
+      if (this.mode !== 'mix' || !this._order || !this._order.length) {
+        return this._orderOnly ? this._orderOnly.id : null;
+      }
+      return this._order[Math.abs(fid | 0) % this._order.length] || null;
+    },
+
     /** 这个势力的 AI 叫什么（写进战报用），没选过就返回 null */
     nameFor(fid, forceId) {
-      if (forceId) {
-        const forced = AI_SCRIPTS.filter(s => s.id === forceId)[0];
-        if (forced) return forced.name;
-      }
-      if (this.mode !== 'mix' || !this._order || !this._order.length) {
-        const only = this._orderOnly;
-        return only ? only.name : null;
-      }
-      const id = this._order[Math.abs(fid | 0) % this._order.length];
+      const id = this.idFor(fid, forceId);
+      if (!id) return null;
       const hit = AI_SCRIPTS.filter(s => s.id === id)[0];
       return hit ? hit.name : null;
     },

@@ -298,7 +298,7 @@
           const L = global.AILoader;
           if (!L) return 'AI 选择器没加载（src/ai-loader.js）。';
           const out = ['当前：' + L.status()];
-          const few = g.factions.slice(0, 8).map(f => `${f.name}→${L.nameFor(f.id) || '?'}`);
+          const few = g.factions.slice(0, 8).map(f => `${f.name}→${L.nameFor(f.id, f.forceAI || f.aiId) || '?'}`);
           out.push('前几个势力：' + few.join('  '));
           return out.join('\n');
         }
