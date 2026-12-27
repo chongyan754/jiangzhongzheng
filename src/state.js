@@ -1105,6 +1105,14 @@
     }
     regionsOf(fid) { return this.regionsByFaction.get(fid) || EMPTY_REGIONS; }
 
+    /** 玩家亲手操控的那一家（AI 托管时就是 null）。
+     *  注意别用 this.current 代替：回合推进时它会被改成"正在行动的 AI"，
+     *  拿它当玩家用，AI 的每一仗都会被当成你打的（灭国误弹的老根子）。 */
+    playerFaction() {
+      const f = this.factions.find(x => x && !x.ai);
+      return f ? f.id : null;
+    }
+
     /** 某节点的警戒等级（只由该节点所属势力提供） */
     alertAt(id) {
       const owner = this.nodes[id].owner;
@@ -1738,12 +1746,14 @@
       }
 
       // 灭国：只在"跟你有关"的进攻里判 —— 你打别人，或者别人打你。
-      // AI 之间互相吃掉的，不进队列（战报照旧记），免得你什么都没干就弹灭国。
+      // 这里必须用 playerFaction()，不能用 this.current：
+      // 回合推进中 current 会被改成"正在行动的那家 AI"，用它判定就等于把 AI 的仗都算成你打的，
+      // 于是每回合结束都莫名弹灭国卡（1.7.1 修的那个坑，这次是真根子）。
       // 「亡」的口径只有两种：一格不剩；或者打之前还有仓库、这一下最后一个仓库没了。
-      // 光是被切成一块块孤格（孤格按规则不建仓）不算亡 —— 以前这里把"能打就亡"当成常态，
-      // 于是随便攻一格就弹灭国（1.7 修）。
+      // 光是被切成一块块孤格（孤格按规则不建仓）不算亡。
       const eliminated = [];
-      const involved = s.owner === this.current || victim === this.current;
+      const player = this.playerFaction();
+      const involved = player != null && (s.owner === player || victim === player);
       if (chk.kind !== 'move' && victim != null && victim !== s.owner && involved) {
         const regions = this.regionsOf(victim);
         const hasCells = regions.length > 0;
