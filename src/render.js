@@ -30,6 +30,7 @@
     grid: 6,       // 这一级以上才画格线与白边
     dot: 3.2,      // 这一级以上才画小兵/建筑的点
     cellName: 26,  // 这一级以上才画格子名（8px 以下的中文就是一团墨，干脆不画）
+    soldierName: 30, // 这一级以上才画小兵名（压在图标下面，太小时只会糊成一条）
     mtnName: 8     // 这一级以上才画山名
   };
 
@@ -47,6 +48,7 @@
         actingFaction: null,
         selectedMountain: null,   // 选中的山（id），和 selected 互斥
         hoverMountain: null,
+        nameMode: 'default',      // 名字显示：default（只写无主地名 + 2 级以上兵名）/ all / off
         flags: cfg.flags,
         zoom: 1
       };
@@ -512,10 +514,28 @@
         }
       }
 
+      // 5.4) 小兵名：压在图标下沿（默认只写 2 级及以上，1 级兵太密不写）
+      const nm = this.view.nameMode || 'default';
+      if (nm !== 'off' && s >= LOD.soldierName) {
+        ctx.font = `${Math.max(9, Math.round(s * 0.21))}px ${C.font}`;
+        for (const n of g.nodes) {
+          if (!n.soldier || !n.soldierName) continue;
+          if (nm === 'default' && n.soldier < 2) continue;
+          if (n.x < v.x0 || n.x > v.x1 || n.y < v.y0 || n.y > v.y1) continue;
+          const r = this.nodeRect(n.x, n.y);
+          const tx = r.x + r.w / 2, ty = r.y + r.h * 0.85;
+          ctx.lineWidth = Math.max(2, s * 0.12);
+          ctx.strokeStyle = 'rgba(8,10,14,0.88)';
+          ctx.strokeText(n.soldierName, tx, ty);
+          ctx.fillStyle = n.owner === g.current ? 'rgba(255,230,150,0.96)' : 'rgba(255,255,255,0.9)';
+          ctx.fillText(n.soldierName, tx, ty);
+        }
+      }
+
       // 5.5) 名字：格子名（放大到看得清才画）与山名（画在山的重心）
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      if (s >= LOD.cellName) {
+      if (nm !== 'off' && s >= LOD.cellName) {
         const ix0 = Math.max(0, v.x0), iy0 = Math.max(0, v.y0);
         const ix1 = Math.min(this.width - 1, v.x1), iy1 = Math.min(this.height - 1, v.y1);
         ctx.font = `${Math.max(8, Math.round(s * 0.24))}px ${C.font}`;
@@ -523,6 +543,8 @@
           for (let x = ix0; x <= ix1; x++) {
             const nd = this.nodeAt(x, y);
             if (!nd || !nd.name) continue;
+            // 默认只写"无主"的地名（有主的地盘让给颜色和图标），选中的那格永远写出来
+            if (nm === 'default' && nd.owner !== null && nd.id !== this.view.selected) continue;
             // 有兵/有建筑的格子：名字让到上沿，别压住图标；空格子居中写
             const busy = !!(nd.soldier || nd.building);
             const tx = this.tx + x * s + s / 2;
@@ -536,7 +558,7 @@
       }
 
       // 5.6) 山名
-      if (s >= LOD.mtnName && g.mountains && g.mountains.length) {
+      if (nm !== 'off' && s >= LOD.mtnName && g.mountains && g.mountains.length) {
         ctx.font = `${Math.round(Math.min(30, Math.max(11, s * 0.32)))}px ${C.font}`;
         for (const m of g.mountains) {
           if (!m.name) continue;

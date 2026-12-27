@@ -61,7 +61,7 @@ class El {
 
 const ids = ['board', 'boardWrap', 'btnAI', 'btnEndTurn', 'btnFit', 'btnLoad', 'btnSound', 'btnUndo',
   'cmdInput', 'consoleLog', 'dropHint', 'filePicker', 'hudFaction', 'hudGold', 'hudRegions',
-  'hudRound', 'hudSoldiers', 'nodeActions', 'nodeBlock', 'nodeCoord', 'nodeInfo',
+  'hudRound', 'hudSoldiers', 'viewActions', 'nodeBlock', 'nodeCoord', 'nodeInfo',
   'mtnActions', 'loreActions',
   'factionTag', 'factionInfo'];
 const els = {};
@@ -69,7 +69,6 @@ for (const id of ids) els[id] = new El(id === 'board' ? 'canvas' : 'div', id);
 els.boardWrap.clientWidth = 1200;
 els.boardWrap.clientHeight = 800;
 els.board.parentElement = els.boardWrap;
-els.nodeActions.querySelectorAll = () => [];
 
 const documentStub = {
   getElementById: (id) => els[id] || null,
@@ -166,7 +165,9 @@ try {
       App.selectMountain(m.id);
       ok(App.renderer.view.selectedMountain === m.id && App.renderer.view.selected === null, '选中山：与选中格子互斥');
       ok(String(els.nodeInfo.innerHTML).indexOf(m.name) >= 0, `面板里写着山名「${m.name}」`);
-      ok(els.mtnActions.hidden === false && els.nodeActions.hidden === true, '山的选项亮出来、招兵按钮收起来');
+      ok(els.mtnActions.hidden === false, '山的选项亮出来');
+      ok(String(els.nodeInfo.innerHTML).indexOf('<details') >= 0 &&
+        String(els.nodeInfo.innerHTML).indexOf('接壤') >= 0, '「接壤」收进了可以折叠的 details 里');
       ok(App._btnExplore && App._btnSacrifice && App._btnMtnRename && els.mtnActions.children.length === 3,
         '进山探索 / 祭祀 / 为山命名 三个按钮都在');
       const touch = App.game.mountainTouchesFaction(m, App.game.current);
@@ -196,6 +197,44 @@ try {
     ok(after !== before, `点了进山：铜钱 ${before} → ${after}`);
     ok(App.game.logs.some(l => l.kind === 'explore'), '进山这件事进了战报');
     ok(String(els.nodeInfo.innerHTML).indexOf('山体') >= 0, '刷完面板还是那座山（没被顺手清掉）');
+  }
+
+  // 名字显示三档（默认 / 全显 / 全隐）：按钮、控制台、渲染器三边同步
+  {
+    ok(App.nameMode === 'default' && App.renderer.view.nameMode === 'default', '名字显示出厂是「默认」');
+    ok(App._btnNames && String(App._btnNames.textContent).indexOf('默认') >= 0,
+      `右侧「名称」按钮就位：${App._btnNames && App._btnNames.textContent}`);
+    ok(App.setNamesMode() === 'all' && App.renderer.view.nameMode === 'all', '点一下 → 全显，渲染器同步');
+    ok(App.setNamesMode() === 'off' && String(App._btnNames.textContent).indexOf('全隐') >= 0, '再点一下 → 全隐');
+    ok(App.setNamesMode() === 'default' && String(App._btnNames.textContent).indexOf('默认') >= 0, '再点一下回到默认');
+    ok(String(App.console.dispatch('names', ['全显'])).indexOf('全显') >= 0 && App.nameMode === 'all' &&
+      App.renderer.view.nameMode === 'all', '控制台 names 全显 也能切（渲染器跟着走）');
+    App.setNamesMode('default');
+  }
+
+  // 檄文：多行文本框，换行保留，空行去掉，战报里压成一行
+  {
+    const f = App.game.factions[App.game.current];
+    if (f) f.ai = false;
+    const dlg = App.openEdictDialog();
+    ok(dlg && dlg.ta && dlg.ta.tagName === 'TEXTAREA', '檄文弹窗用的是多行文本框');
+    dlg.ta.value = '  第一行  \r\n第二行\n\n  第三行  ';
+    dlg.submit();
+    const e = App.game.logs[App.game.logs.length - 1];
+    ok(e && e.kind === 'edict', '张布之后进了战报');
+    ok(e && e.edict === '第一行\n第二行\n第三行', `换行保留、空行去掉：${JSON.stringify(e && e.edict)}`);
+    ok(e && e.text.indexOf('\n') < 0 && e.text.indexOf(' ／ ') > 0, '战报那一行用 ／ 代替换行');
+  }
+
+  // 招募/建堡垒的按钮砍掉之后，自己的地盘上得写着怎么招兵
+  {
+    const mine = App.game.nodes.find(n => n.owner === App.game.current);
+    if (mine) {
+      App.selectNode(mine.id);
+      const txt = String(els.factionInfo.innerHTML);
+      ok(txt.indexOf('1–4') >= 0 && txt.indexOf('建堡垒') >= 0, '势力面板里提示「按 1–4 招兵、B 建堡垒」');
+    }
+    App.selectNode(null);
   }
 
   // 交互：拖动、缩放、选中、结束回合

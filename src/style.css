@@ -145,6 +145,7 @@ canvas#board {
   background: var(--bg-2);
   border-left: 1px solid var(--line);
   min-height: 0;
+  overflow-y: auto;    /* 窗口矮的时候整栏自己滚，别让内容互相压住 */
 }
 .pblock {
   padding: 10px 12px;
@@ -169,6 +170,12 @@ canvas#board {
 .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .btn-row button { padding: 5px 9px; font-size: 11px; }
 .btn-row[hidden] { display: none; }   /* [hidden] 会被 .btn-row 的 display:flex 盖掉，显式补一条 */
+
+/* 「选中节点」这块别被 flex 压扁：它矮的时候照常，长的时候详情自己滚 */
+#nodeBlock { flex: 0 0 auto; }
+#nodeInfo { max-height: 30vh; overflow-y: auto; }
+/* 势力这块至少要露出一半（窗口矮的时候整栏去滚动，也不把它挤成一条线） */
+#factionBlock { min-height: 112px; }
 
 .list { overflow-y: auto; flex: 1 1 auto; display: flex; flex-direction: column; gap: 5px; }
 .ritem {
@@ -288,6 +295,32 @@ button.mini { padding: 3px 8px; font-size: 10.5px; }
 .ai-pick button.opt.mix b { color: var(--warn); }
 .ai-pick .err { color: var(--bad); font-size: 12px; min-height: 16px; margin-top: 10px; }
 
+/* 面板里可以收起的一栏（山的「接壤」）：点一下展开/收起 */
+.node-info details.fold { margin: 2px 0; }
+.node-info details.fold > summary {
+  cursor: pointer;
+  color: var(--muted);
+  list-style: none;          /* 自己画三角，各浏览器一致 */
+  user-select: none;
+}
+.node-info details.fold > summary::-webkit-details-marker { display: none; }
+.node-info details.fold > summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 11px;
+  color: #6f8db5;
+  transition: transform .12s;
+}
+.node-info details.fold[open] > summary::before { content: '▾'; }
+.node-info details.fold > summary:hover { color: #9fb0c6; }
+.node-info details.fold .fold-body {
+  margin: 2px 0 4px 12px;
+  padding-left: 7px;
+  border-left: 1px solid #2b3546;
+  color: #b9c3d2;
+}
+.node-info details.fold .fold-body .swatch { margin-right: 5px; }
+
 /* 滚动条 */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #2a3342; border-radius: 4px; }
@@ -311,9 +344,55 @@ button.mini { padding: 3px 8px; font-size: 10.5px; }
   box-shadow: 0 12px 40px rgba(0,0,0,.65);
   pointer-events: none;
   z-index: 60;
+  white-space: pre-line;      /* 檄文里的换行照着排 */
   animation: edictIn .3s ease-out;
 }
 @keyframes edictIn {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to   { opacity: 1; transform: translate(-50%, 0); }
 }
+
+/* 檄文输入弹窗 */
+.edict-modal {
+  position: fixed; inset: 0; z-index: 950;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(6, 8, 12, .72);
+}
+.edict-card {
+  width: min(560px, 92vw);
+  background: linear-gradient(180deg, #1a1710, #14120d);
+  border: 1px solid #7a6242;
+  border-radius: 10px;
+  padding: 16px 18px 12px;
+  box-shadow: 0 22px 70px rgba(0,0,0,.7);
+}
+.edict-card h3 {
+  margin: 0 0 4px;
+  font-size: 14px; font-weight: 600; letter-spacing: 3px;
+  color: #f2dcb0;
+}
+.edict-sub { font-size: 11px; color: #9b8a6d; margin-bottom: 10px; }
+textarea.edict-text {
+  display: block; width: 100%;
+  min-height: 128px; max-height: 46vh;
+  resize: vertical;
+  background: #100e0a;
+  color: #f4e7c9;
+  border: 1px solid #4b3d29;
+  border-radius: 7px;
+  padding: 9px 11px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.75;
+  letter-spacing: .5px;
+  outline: none;
+}
+textarea.edict-text:focus { border-color: #a5844f; box-shadow: 0 0 0 2px rgba(165,132,79,.18); }
+textarea.edict-text::placeholder { color: #6d5f49; }
+.edict-foot {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 10px;
+}
+.edict-count { font-size: 10.5px; color: #8d7c62; font-variant-numeric: tabular-nums; }
+.edict-foot button { margin-left: 0; }
+.edict-foot button:first-of-type { margin-left: auto; }

@@ -18,6 +18,9 @@
       this.skipPace = false;
       this.autoSkip = true;      // 「结束回合自动跳过」：默认开，结束回合直接跑完（顶栏按钮可关）
       this.batchMode = false;     // 「批量」：按住左键划过格子，1 级兵挨个派过去
+      // 名字显示：default = 只写无主地名 + 2 级及以上小兵名 / all = 全写 / off = 全不写
+      this.nameMode = 'default';
+      this._mtnFoldOpen = false;  // 山面板里「接壤」那一栏展开过没有（刷新面板时记住）
       this._paint = null;         // 正在拖的那一笔（{x, y, seen}）
       // 镜头是否跟随程序自动移动：用户一旦自己缩放/拖动就关掉，免得把视角抢回去
       this.cameraFollow = true;
@@ -79,6 +82,7 @@
 
       this.game = new global.Game(graph, this.cfg);
       this.renderer.attach(this.game);
+      this.renderer.view.nameMode = this.nameMode;   // 换渲染器 / 换地图后名字显示设置不掉
       this.wrapRenderer();
       this.renderer.view.selected = null;
       this.renderer.view.selectedMountain = null;
@@ -679,6 +683,45 @@
       btn.classList.toggle('on', this.autoSkip);
     },
 
+    /* ---------------- 名字显示（默认 / 全显 / 全隐） ---------------- */
+
+    /** 不传参 = 三档循环：默认 → 全显 → 全隐 → 默认。
+     *  默认：只写"无主"的地名 + 2 级及以上小兵的名字 + 山名；
+     *  全显：所有地名、所有兵名；全隐：一个字都不写（地名去右侧面板看）。 */
+    setNamesMode(mode) {
+      const ORDER = ['default', 'all', 'off'];
+      let next = mode == null ? null : String(mode).toLowerCase();
+      const ALIAS = {
+        default: 'default', 默认: 'default', d: 'default',
+        all: 'all', on: 'all', 全显: 'all', 全部: 'all', 开: 'all',
+        off: 'off', none: 'off', 全隐: 'off', 关: 'off'
+      };
+      if (next != null && ALIAS[next]) next = ALIAS[next];
+      if (!next || ORDER.indexOf(next) < 0) {
+        next = ORDER[(ORDER.indexOf(this.nameMode) + 1) % ORDER.length];
+      }
+      this.nameMode = next;
+      if (this.renderer && this.renderer.view) this.renderer.view.nameMode = next;
+      this.syncNamesButton();
+      this.redraw();
+      if (this.minimap) { this.minimap.invalidate(); this.minimap.draw(); }
+      return next;
+    },
+
+    syncNamesButton() {
+      const b = this._btnNames;
+      if (!b) return;
+      const LABEL = { default: '名称：默认', all: '名称：全显', off: '名称：全隐' };
+      const TIP = {
+        default: '默认：只写无主的地名、2 级及以上小兵的名字和山名 —— 点一下改成「全显」',
+        all: '全显：所有地名、所有小兵名都写出来 —— 点一下改成「全隐」',
+        off: '全隐：地图上一个字都不写（地名去右侧面板看）—— 点一下改回「默认」'
+      };
+      b.textContent = LABEL[this.nameMode] || LABEL.default;
+      b.title = TIP[this.nameMode] || TIP.default;
+      b.classList.toggle('on', this.nameMode === 'all');
+    },
+
     undo() {
       if (!this.game) return;
       if (this.busy) { this.console.print('AI 正在行动，先等它跑完', 'warn'); return; }
@@ -712,22 +755,21 @@
 
     /* ---------------- 面板 ---------------- */
     buildActionButtons() {
-      const box = document.getElementById('nodeActions');
-      box.innerHTML = '';
       const R = this.cfg.rules;
-      for (let lvl = 1; lvl <= R.maxLevel; lvl++) {
-        const b = document.createElement('button');
-        b.dataset.act = 'recruit';
-        b.dataset.lvl = String(lvl);
-        b.textContent = `招募 Lv${lvl} · ${R.recruitCost[lvl]}`;
-        b.addEventListener('click', () => this.tryRecruit(lvl));
-        box.appendChild(b);
+
+      // 「招募 1-4 级 / 建堡垒」的按钮已经砍掉（键盘 1-4 / B 和控制台 recruit、build 照旧），
+      // 这一行现在只放"显示"相关的开关
+      const vbox = document.getElementById('viewActions');
+      if (vbox) {
+        vbox.innerHTML = '';
+        const nb = document.createElement('button');
+        nb.dataset.act = 'names';
+        nb.textContent = '名称：默认';
+        nb.addEventListener('click', () => this.setNamesMode());   // 不传参 = 三档循环
+        vbox.appendChild(nb);
+        this._btnNames = nb;
+        this.syncNamesButton();
       }
-      const fb = document.createElement('button');
-      fb.dataset.act = 'build';
-      fb.textContent = `建堡垒 · ${R.fortressCost}`;
-      fb.addEventListener('click', () => this.tryBuild());
-      box.appendChild(fb);
 
       // 山的两个选项：只有"你的领土直接贴着这座山"时才亮
       const mbox = document.getElementById('mtnActions');
@@ -814,16 +856,95 @@
       if (this.minimap) { this.minimap.invalidate(); this.minimap.draw(); }
     },
 
-    /** 写檄文：纯摆设，进日志 + 在地图上方挂一会儿 */
+    /** 写檄文：纯摆设，进日志 + 在地图上方挂一会儿。
+     *  用正经的弹窗 + 多行文本框（window.prompt 只有一行，写不了骈文） */
     doEdict() {
       const g = this.game;
       if (!g) return;
       if (this.busy) { this.console.print('AI 正在行动，等它跑完再写', 'warn'); return; }
-      const text = global.prompt('写点什么，张布全图（不改变任何数值）：', '');
-      if (text == null) return;
-      const res = g.publishEdict(text);
-      if (!res.ok) { this.console.print('檄文没发出去：' + res.reason, 'warn'); return; }
-      this.showEdict(res.text);
+      const f = g.factions[g.current];
+      if (f && f.ai) { this.console.print('只有你自己能写檄文（AI 不识字）', 'warn'); return; }
+      this.openEdictDialog();
+    },
+
+    /** 檄文弹窗：多行输入、字数提示、Ctrl+Enter 张布、Esc 取消 */
+    openEdictDialog() {
+      const d = global.document;
+      if (!d || !d.body) return null;
+      const MAX = 200;
+      const old = d.querySelector && d.querySelector('.edict-modal');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+
+      const mask = d.createElement('div');
+      mask.className = 'edict-modal';
+
+      const card = d.createElement('div');
+      card.className = 'edict-card';
+
+      const title = d.createElement('h3');
+      title.textContent = '张布檄文';
+
+      const sub = d.createElement('div');
+      sub.className = 'edict-sub';
+      sub.textContent = `以「${this.game.factionName(this.game.current)}」之名，遍示全图 · 纯摆设，不改变任何数值`;
+
+      const ta = d.createElement('textarea');
+      ta.className = 'edict-text';
+      ta.placeholder = '写点什么……换行随你，Ctrl+Enter 张布，Esc 取消';
+      ta.maxLength = MAX;
+      ta.rows = 8;
+
+      const foot = d.createElement('div');
+      foot.className = 'edict-foot';
+
+      const count = d.createElement('span');
+      count.className = 'edict-count';
+      count.textContent = `0 / ${MAX}`;
+
+      const cancel = d.createElement('button');
+      cancel.textContent = '取消';
+
+      const send = d.createElement('button');
+      send.className = 'primary';
+      send.textContent = '张布全图';
+
+      foot.appendChild(count);
+      foot.appendChild(cancel);
+      foot.appendChild(send);
+      card.appendChild(title);
+      card.appendChild(sub);
+      card.appendChild(ta);
+      card.appendChild(foot);
+      mask.appendChild(card);
+      d.body.appendChild(mask);
+
+      const close = () => { if (mask.parentNode) mask.parentNode.removeChild(mask); };
+      const sync = () => { count.textContent = `${ta.value.length} / ${MAX}`; };
+
+      const submit = () => {
+        const text = String(ta.value || '');
+        const res = this.game.publishEdict(text);
+        if (!res.ok) { this.console.print('檄文没发出去：' + res.reason, 'warn'); return; }
+        close();
+        this.showEdict(res.text);
+        if (this.console) this.console.print('', 'sys');
+      };
+
+      ta.addEventListener('input', sync);
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); return; }
+        if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          // 单独按回车：正常换行（不再像 prompt 那样"一回车就提交"）
+          return;
+        }
+      });
+      cancel.addEventListener('click', close);
+      send.addEventListener('click', submit);
+      mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+      if (ta.focus) ta.focus();
+      sync();
+      return { mask, ta, submit, close };
     },
 
     /** 檄文横幅：挂在屏幕上方九秒，自己淡掉（挂在 body 上，不跟着地图滚动） */
@@ -959,24 +1080,8 @@
       const coord = document.getElementById('nodeCoord');
       const id = this.renderer.view.selected;
       const mtnId = this.renderer.view.selectedMountain;
-      const nodeBox = document.getElementById('nodeActions');
       const mtnBox = document.getElementById('mtnActions');
 
-      // 按钮可用性（选中的是格子时才有意义）
-      const btns = document.querySelectorAll('#nodeActions button');
-      btns.forEach(b => {
-        if (b.dataset.act === 'recruit') {
-          const lvl = +b.dataset.lvl;
-          const chk = id != null ? g.canRecruit(id, lvl) : { ok: false, reason: '先选中一个己方空格' };
-          b.disabled = !chk.ok;
-          b.title = chk.ok ? `花费 ${g.rules.recruitCost[lvl]}` : chk.reason;
-        } else {
-          const chk = id != null ? g.canBuild(id) : { ok: false, reason: '先选中一个己方空格' };
-          b.disabled = !chk.ok;
-          b.title = chk.ok ? `花费 ${g.rules.fortressCost}` : chk.reason;
-        }
-      });
-      if (nodeBox) nodeBox.hidden = mtnId != null;
       if (mtnBox) mtnBox.hidden = mtnId == null;
 
       if (mtnId != null) {
@@ -993,9 +1098,13 @@
           const rows = [];
           rows.push(`<span class="k">山名</span> <b>${m.name || '无名之山'}</b>`);
           rows.push(`<span class="k">山体</span> ${m.cells.length / 2} 格 · 不可占领、不可驻军`);
-          rows.push(`<span class="k">接壤</span> ` + (owners.length
-            ? owners.map(o => `<span class="swatch" style="background:${g.factionColor(o.fid)}"></span>${g.factionName(o.fid)}`).join('、')
-            : '<span class="muted">无人相接</span>'));
+          // 接壤：势力多的时候一行摆不下，收进 <details> 里，点一下展开
+          rows.push(`<details class="fold"><summary><span class="k">接壤</span> ` +
+            (owners.length ? `${owners.length} 家` : '<span class="muted">无人相接</span>') +
+            `</summary><div class="fold-body">` + (owners.length
+              ? owners.map(o => `<span class="swatch" style="background:${g.factionColor(o.fid)}"></span>${g.factionName(o.fid)}`).join('<br>')
+              : '<span class="muted">还没有任何势力的领土贴着这座山</span>') +
+            `</div></details>`);
           rows.push(`<span class="k">你的库存</span> ${gold} 铜钱`);
           if (touch) {
             rows.push(`<span class="k">可以动手</span> 你的领土正贴着这座山：派人进山，或设坛祭祀`);
@@ -1003,6 +1112,7 @@
             rows.push(`<span class="muted">你的势力没有与这座山直接相接，进不去。</span>`);
           }
           box.innerHTML = rows.join('<br>');
+          this._syncMtnFold(box);
         }
       } else if (id == null) {
         coord.textContent = '—';
@@ -1037,6 +1147,19 @@
 
       this.refreshNameButtons();
       this.refreshFactionInfo();
+    },
+
+    /** 山面板里「接壤」那一栏的展开状态：整块 innerHTML 重写之后把它接回去，
+     *  免得每次刷新面板都自动缩回来 */
+    _syncMtnFold(box) {
+      if (!box || typeof box.querySelector !== 'function') return;
+      const d = box.querySelector('details.fold');
+      if (!d) return;
+      d.open = !!this._mtnFoldOpen;
+      if (!d.__foldWired) {
+        d.__foldWired = true;
+        d.addEventListener('toggle', () => { this._mtnFoldOpen = !!d.open; });
+      }
     },
 
     /** 改名 / 檄文 / 山中两个选项的可用状态：只有"你自己的"才能动 */
@@ -1116,6 +1239,11 @@
         rows.push(`<span class="k">兵力</span> 1×${c[1]} 2×${c[2]} 3×${c[3]} 4×${c[4]}（费 ${u.soldiers} 兵）`);
       } else if (r) {
         rows.push(`<span class="k">图</span> <code>${r.key}</code> · 格 ${r.nodes.length}`);
+      }
+
+      // 招兵/建堡垒的按钮已经取消，这里把键位说清楚（不然新玩家找不到入口）
+      if (owner === g.current) {
+        rows.push(`<span class="muted">选中自己的空格：按 1–4 招兵、B 建堡垒（控制台 recruit / build 也行）</span>`);
       }
 
       // 这家在全场的盘子

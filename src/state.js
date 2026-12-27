@@ -588,13 +588,21 @@
       const f = this.factions[fid];
       if (!f) return { ok: false, reason: '没有这个势力' };
       if (f.ai) return { ok: false, reason: '檄文只有你自己能写（AI 不识字）' };
-      const raw = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
-      if (!raw) return { ok: false, reason: '檄文不能是空的' };
-      const body = raw.length > 200 ? raw.slice(0, 200) + '…' : raw;
+      // 保留换行：一行一行地收拾（去掉行首尾空白、多空格压成一个），空行不要
+      const lines = String(text == null ? '' : text)
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(l => l.replace(/[ \t\u3000]+/g, ' ').trim())
+        .filter(Boolean);
+      if (!lines.length) return { ok: false, reason: '檄文不能是空的' };
+      let body = lines.join('\n');
+      if (body.length > 200) body = body.slice(0, 200) + '…';
+      // 战报只有一行，把换行压成「／」；弹窗和横幅里照样按原样分行走
+      const flat = body.replace(/\n/g, ' ／ ');
       // 注意：data 里别用 text 这个键 —— log() 会把 data 的字段盖到日志条目上，text 会被顶掉
-      this.log(`【${f.name}】张布檄文，遍示全图：「${body}」`, 'lore',
+      this.log(`【${f.name}】张布檄文，遍示全图：「${flat}」`, 'lore',
         { kind: 'edict', faction: fid, edict: body });
-      return { ok: true, text: body };
+      return { ok: true, text: body, lines: lines.length };
     }
 
     /* =========================================================
