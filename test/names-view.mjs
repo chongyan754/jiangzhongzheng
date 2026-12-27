@@ -116,17 +116,19 @@ console.log('--- 全隐 ---');
   ok(!hasSel.has(owned.name), '全隐时选中也不写（地名去右侧面板看）');
 }
 
-console.log('--- 缩到很远也看得见兵名 / 山名（1.6） ---');
+console.log('--- 缩到很远也看得见山名（1.6；兵名放大暂时撤销） ---');
 {
   r.setZoom(0.45);   // 全图缩到窗口里，一格约 17px
   const s = r.scale;
   ok(s < 22, `缩到 ${s.toFixed(1)}px/格`);
   const has = drawWith('default', null);
-  ok(has.has(lv2.soldierName), `这一格只有 ${s.toFixed(1)}px，2 级兵名「${lv2.soldierName}」还写着`);
-  ok(has.has(mtn.name), `山名「${mtn.name}」也还写着`);
+  ok(!has.has(lv2.soldierName), `兵名已退回原来的档位：${s.toFixed(1)}px 时不写（要 30px 以上才画）`);
+  ok(has.has(mtn.name), `山名「${mtn.name}」还写着`);
   ok(!has.has(unowned.name), '格子名在这个比例下不写（挤不下，交给右侧面板）');
   ok(!has.has(lv1.soldierName), '1 级兵名照旧不写（默认档）');
   r.setZoom(1);
+  const back = drawWith('default', null);
+  ok(back.has(lv2.soldierName), `放大回去（${r.scale.toFixed(1)}px/格）2 级兵名照常写`);
 }
 
 console.log('--- 檄文：换行保留、空行去掉、上限 200 字 ---');
