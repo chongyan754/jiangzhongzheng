@@ -131,7 +131,7 @@ console.log('--- 缩到很远也看得见山名（1.6；兵名放大暂时撤销
   ok(back.has(lv2.soldierName), `放大回去（${r.scale.toFixed(1)}px/格）2 级兵名照常写`);
 }
 
-console.log('--- 檄文：换行保留、空行去掉、上限 200 字 ---');
+console.log('--- 檄文：换行保留、空行去掉、字数不设限 ---');
 {
   const bad = g.publishEdict('   \n \n  ');
   ok(!bad.ok, '全是空行的檄文发不出去（' + (bad.reason || '') + '）');
@@ -143,8 +143,11 @@ console.log('--- 檄文：换行保留、空行去掉、上限 200 字 ---');
   ok(e.kind === 'edict' && e.edict === multi.text, '日志里存的是原始分行');
   ok(e.text.indexOf('\n') < 0 && e.text.indexOf(' ／ ') > 0, '战报正文压成一行（用 ／ 断句）');
 
+  // 1.7：单机游戏，字数不设上限（以前截 200 字，现在原样留着）
   const long = g.publishEdict('甲'.repeat(260));
-  ok(long.ok && long.text.length === 201 && long.text.endsWith('…'), `超长截到 200 字 + …：${long.text.length}`);
+  ok(long.ok && long.text.length === 260 && !long.text.endsWith('…'), `长檄文不截断：${long.text.length} 字原样留着`);
+  const longLog = g.logs[g.logs.length - 1];
+  ok(longLog && String(longLog.edict || '').length === 260, '长檄文在战报里也是全文');
 }
 
 console.log('\n' + (fails === 0 ? '名字显示规则全部通过 ✅' : `失败 ${fails} 项 ❌`));
