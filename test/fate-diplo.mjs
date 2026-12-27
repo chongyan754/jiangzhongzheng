@@ -166,5 +166,47 @@ console.log('--- 玩家被灭：对面替你选 ---');
   ok(g.logs[g.logs.length - 1].kind === 'fate', '你这句也进了战报');
 }
 
+/* ---------- 5. 误判两个坑：孤格不算亡、AI 互吃不进队列 ---------- */
+console.log('--- 灭国判定：只在你参与的进攻里算 ---');
+{
+  // (a) 对手的地本来就被切成一块块孤格（孤格按规则不建仓）→ 攻一格不算灭
+  const g = blank(61);
+  g.nodes[idx(2, 2)].owner = 0; g.nodes[idx(2, 3)].owner = 0;
+  g.nodes[idx(3, 2)].owner = 1;
+  g.nodes[idx(5, 5)].owner = 1;
+  g.recompute();
+  ok(g.regionsOf(1).every(r => !r.warehouse), '对手两格互不相连，本来就没有仓库');
+  const from = idx(2, 2);
+  g.nodes[from].soldier = 4; g.nodes[from].acted = false;
+  const a = g.move(from, idx(3, 2));
+  ok(a.ok && a.eliminated.length === 0, '攻掉一格后没报灭国（旧的会在这里误判）');
+  ok(g.regionsOf(1).length === 1, '对手还剩一格，确实还在场上');
+  ok((g.elimQueue || []).length === 0, '队列也是空的');
+
+  // (b) 玩家没动手，AI 之间互吃 → 不进队列（免得你什么都没干就弹灭国）
+  const h = blank(67);
+  h.nodes[idx(2, 2)].owner = 2; h.nodes[idx(2, 3)].owner = 2;
+  h.nodes[idx(3, 2)].owner = 1; h.nodes[idx(3, 3)].owner = 1;
+  h.recompute();
+  const wh = h.nodes.find(n => n.owner === 1 && n.building === 'warehouse');
+  const from2 = idx(2, 2);
+  h.nodes[from2].soldier = 4; h.nodes[from2].acted = false;
+  const b = h.move(from2, wh.id);
+  ok(b.ok, 'AI 打 AI 的进攻照常成立');
+  ok(b.eliminated.length === 0, 'AI 之间互吃不算你的灭国');
+  ok((h.elimQueue || []).length === 0, '不往队列里塞，UI 就不会弹窗');
+
+  // (c) 别人把你打灭 → 照样要进队列（你得知道这局结束了）
+  const k = blank(71);
+  k.nodes[idx(2, 2)].owner = 0;
+  k.nodes[idx(3, 2)].owner = 1; k.nodes[idx(3, 3)].owner = 1;
+  k.recompute();
+  const from3 = idx(3, 2);
+  k.nodes[from3].soldier = 4; k.nodes[from3].acted = false;
+  const c = k.move(from3, idx(2, 2));
+  ok(c.ok && c.eliminated.length === 1 && c.eliminated[0].faction === 0,
+    `你被灭照样报（第 ${c.eliminated[0].faction} 家出局，动手的是第 ${c.eliminated[0].by} 家）`);
+}
+
 console.log('\n' + (fails === 0 ? '外交与灭国全部通过 ✅' : `失败 ${fails} 项 ❌`));
 if (fails) process.exit(1);

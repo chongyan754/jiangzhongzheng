@@ -1671,6 +1671,9 @@
       const fromName = this.factionName(s.owner);
       const toName = t.owner === NEUTRAL ? '无主' : this.factionName(t.owner);
       const victim = t.owner;
+      // 打之前对面还有没有仓库 —— 灭国判定要用（"从有仓变成没仓"才算亡）
+      const victimHadWh = (victim != null && this.factions[victim])
+        ? this.regionsOf(victim).some(r => !!r.warehouse) : false;
       let killedLevel = 0, brokeWarehouse = false, lostCopper = 0;
 
       if (chk.kind === 'move') {
@@ -1734,17 +1737,20 @@
         this.recompute();   // 跨图进攻会改归属，这里会顺带报出"图被切断 / 连成一片"
       }
 
-      // 灭国：进攻方把对手的最后一格（也就是最后一座仓库）拿下了。
-      // 判定放这里，UI 直接拿 eliminated 去开弹窗 —— AI 打的也一样能返回。
-      // 「仓库全没了」就算灭：只剩一格残部的那种（按规则不建仓库）也一并算，
-      // 但同一家只报一次，免得反复弹。
+      // 灭国：只在"跟你有关"的进攻里判 —— 你打别人，或者别人打你。
+      // AI 之间互相吃掉的，不进队列（战报照旧记），免得你什么都没干就弹灭国。
+      // 「亡」的口径只有两种：一格不剩；或者打之前还有仓库、这一下最后一个仓库没了。
+      // 光是被切成一块块孤格（孤格按规则不建仓）不算亡 —— 以前这里把"能打就亡"当成常态，
+      // 于是随便攻一格就弹灭国（1.7 修）。
       const eliminated = [];
-      if (chk.kind !== 'move' && victim != null && victim !== s.owner) {
+      const involved = s.owner === this.current || victim === this.current;
+      if (chk.kind !== 'move' && victim != null && victim !== s.owner && involved) {
         const regions = this.regionsOf(victim);
         const hasCells = regions.length > 0;
         const hasWh = regions.some(r => !!r.warehouse);
         const vf = this.factions[victim];
-        if (vf && !vf.doomed && (!hasCells || !hasWh)) {
+        const wiped = !hasCells || (victimHadWh && !hasWh);
+        if (vf && !vf.doomed && wiped) {
           vf.doomed = true;
           eliminated.push({ faction: victim, by: s.owner, reason: hasCells ? 'nowarehouse' : 'nocells' });
         }
