@@ -30,7 +30,7 @@
     grid: 6,       // 这一级以上才画格线与白边
     dot: 3.2,      // 这一级以上才画小兵/建筑的点
     cellName: 26,  // 这一级以上才画格子名（8px 以下的中文就是一团墨，干脆不画）
-    soldierName: 15, // 这一级以上就画小兵名（缩得很远时也要能认出是谁的兵）
+    soldierName: 30, // 这一级以上才画小兵名（压在图标下面，太小时只会糊成一条）
     mtnName: 6     // 这一级以上就画山名（山很大，远看也压得住字）
   };
 
@@ -517,18 +517,17 @@
       // 5.4) 小兵名：压在图标下沿（默认只写 2 级及以上，1 级兵太密不写）
       const nm = this.view.nameMode || 'default';
       if (nm !== 'off' && s >= LOD.soldierName) {
-        // 字至少半个格子高，远看才认得出；最小 12px，免得糊成一道白线
-        ctx.font = `${Math.round(Math.min(26, Math.max(12, s * 0.5)))}px ${C.font}`;
+        ctx.font = `${Math.max(9, Math.round(s * 0.21))}px ${C.font}`;
         for (const n of g.nodes) {
           if (!n.soldier || !n.soldierName) continue;
           if (nm === 'default' && n.soldier < 2) continue;
           if (n.x < v.x0 || n.x > v.x1 || n.y < v.y0 || n.y > v.y1) continue;
           const r = this.nodeRect(n.x, n.y);
-          const tx = r.x + r.w / 2, ty = r.y + r.h * 0.84;
-          ctx.lineWidth = Math.max(2.5, s * 0.18);
-          ctx.strokeStyle = 'rgba(8,10,14,0.92)';
+          const tx = r.x + r.w / 2, ty = r.y + r.h * 0.85;
+          ctx.lineWidth = Math.max(2, s * 0.12);
+          ctx.strokeStyle = 'rgba(8,10,14,0.88)';
           ctx.strokeText(n.soldierName, tx, ty);
-          ctx.fillStyle = n.owner === g.current ? 'rgba(255,232,158,0.98)' : 'rgba(255,255,255,0.94)';
+          ctx.fillStyle = n.owner === g.current ? 'rgba(255,230,150,0.96)' : 'rgba(255,255,255,0.9)';
           ctx.fillText(n.soldierName, tx, ty);
         }
       }
