@@ -381,15 +381,15 @@
             ctx.strokeStyle = 'rgba(12,14,18,0.85)';
             ctx.stroke();
           }
-          // 小兵名：和网格模式同一套规则（默认只写 2 级及以上）
+          // 小兵名：和网格模式同一套规则（默认只写 2 级及以上），字比圆还宽一点也照写
           const nmMode = this.view.nameMode || 'default';
-          if (nmMode !== 'off' && n.soldierName && (nmMode === 'all' || n.soldier >= 2) && Rs >= 18) {
-            ctx.font = `${Math.round(Math.min(18, Math.max(9, Rs * 0.42)))}px ${this.cfg.render.font}`;
-            ctx.lineWidth = Math.max(2, Rs * 0.16);
-            ctx.strokeStyle = 'rgba(8,10,14,0.88)';
-            ctx.strokeText(n.soldierName, p.x, p.y + rad + Math.max(8, Rs * 0.5));
-            ctx.fillStyle = mine ? 'rgba(255,230,150,0.96)' : 'rgba(255,255,255,0.9)';
-            ctx.fillText(n.soldierName, p.x, p.y + rad + Math.max(8, Rs * 0.5));
+          if (nmMode !== 'off' && n.soldierName && (nmMode === 'all' || n.soldier >= 2) && Rs >= 13) {
+            ctx.font = `${Math.round(Math.min(22, Math.max(11, Rs * 0.5)))}px ${this.cfg.render.font}`;
+            ctx.lineWidth = Math.max(2.5, Rs * 0.2);
+            ctx.strokeStyle = 'rgba(8,10,14,0.92)';
+            ctx.strokeText(n.soldierName, p.x, p.y + rad + Math.max(9, Rs * 0.52));
+            ctx.fillStyle = mine ? 'rgba(255,232,158,0.98)' : 'rgba(255,255,255,0.94)';
+            ctx.fillText(n.soldierName, p.x, p.y + rad + Math.max(9, Rs * 0.52));
           }
         }
       }

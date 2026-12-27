@@ -30,8 +30,8 @@
     grid: 6,       // 这一级以上才画格线与白边
     dot: 3.2,      // 这一级以上才画小兵/建筑的点
     cellName: 26,  // 这一级以上才画格子名（8px 以下的中文就是一团墨，干脆不画）
-    soldierName: 30, // 这一级以上才画小兵名（压在图标下面，太小时只会糊成一条）
-    mtnName: 8     // 这一级以上才画山名
+    soldierName: 15, // 这一级以上就画小兵名（缩得很远时也要能认出是谁的兵）
+    mtnName: 6     // 这一级以上就画山名（山很大，远看也压得住字）
   };
 
   class GridRenderer {
@@ -517,17 +517,18 @@
       // 5.4) 小兵名：压在图标下沿（默认只写 2 级及以上，1 级兵太密不写）
       const nm = this.view.nameMode || 'default';
       if (nm !== 'off' && s >= LOD.soldierName) {
-        ctx.font = `${Math.max(9, Math.round(s * 0.21))}px ${C.font}`;
+        // 字至少半个格子高，远看才认得出；最小 12px，免得糊成一道白线
+        ctx.font = `${Math.round(Math.min(26, Math.max(12, s * 0.5)))}px ${C.font}`;
         for (const n of g.nodes) {
           if (!n.soldier || !n.soldierName) continue;
           if (nm === 'default' && n.soldier < 2) continue;
           if (n.x < v.x0 || n.x > v.x1 || n.y < v.y0 || n.y > v.y1) continue;
           const r = this.nodeRect(n.x, n.y);
-          const tx = r.x + r.w / 2, ty = r.y + r.h * 0.85;
-          ctx.lineWidth = Math.max(2, s * 0.12);
-          ctx.strokeStyle = 'rgba(8,10,14,0.88)';
+          const tx = r.x + r.w / 2, ty = r.y + r.h * 0.84;
+          ctx.lineWidth = Math.max(2.5, s * 0.18);
+          ctx.strokeStyle = 'rgba(8,10,14,0.92)';
           ctx.strokeText(n.soldierName, tx, ty);
-          ctx.fillStyle = n.owner === g.current ? 'rgba(255,230,150,0.96)' : 'rgba(255,255,255,0.9)';
+          ctx.fillStyle = n.owner === g.current ? 'rgba(255,232,158,0.98)' : 'rgba(255,255,255,0.94)';
           ctx.fillText(n.soldierName, tx, ty);
         }
       }
@@ -557,16 +558,18 @@
         }
       }
 
-      // 5.6) 山名
+      // 5.6) 山名：山是一大片，字可以给得比格子名大得多
       if (nm !== 'off' && s >= LOD.mtnName && g.mountains && g.mountains.length) {
-        ctx.font = `${Math.round(Math.min(30, Math.max(11, s * 0.32)))}px ${C.font}`;
+        ctx.font = `${Math.round(Math.min(48, Math.max(16, s * 0.55)))}px ${C.font}`;
         for (const m of g.mountains) {
           if (!m.name) continue;
           const mx = this.tx + m.cx * s, my = this.ty + m.cy * s;
-          if (mx < -100 || my < -80 || mx > this.cssW + 100 || my > this.cssH + 80) continue;
-          ctx.fillStyle = 'rgba(8,10,14,0.55)';
-          ctx.fillText(m.name, mx + 1.2, my + 1.2);
-          ctx.fillStyle = 'rgba(236,241,250,0.82)';
+          if (mx < -160 || my < -120 || mx > this.cssW + 160 || my > this.cssH + 120) continue;
+          // 深色描边 + 加一层柔和投影，压在灰色山体上也跳得出来
+          ctx.lineWidth = Math.max(3, s * 0.14);
+          ctx.strokeStyle = 'rgba(8,10,14,0.72)';
+          ctx.strokeText(m.name, mx, my);
+          ctx.fillStyle = 'rgba(238,243,252,0.9)';
           ctx.fillText(m.name, mx, my);
         }
       }
