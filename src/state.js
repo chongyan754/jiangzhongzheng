@@ -44,22 +44,24 @@
   const EXPLORE_EVENTS = [
     {
       name: '不归',
-      text: '{山}的山道上起了雾。探索队进去之后就再没出来，等到第三天，只有风从谷口吹回来。',
+      text: '{山}的山道上起了雾。探索队进去之后就再没出来。第三天，风从谷口吹回来，卷着一片认不出是谁的衣角。',
       copper: 0
     },
     {
       name: '珍宝',
-      text: '探索队从{山}深处掘出一件稀世珍宝，连夜献于大王阶前。大王抚掌大笑，重重地点了下头，别的赏赐并没有。',
+      text: '探索队从{山}深处掘出一件稀世珍宝，连夜献于大王阶前。满座失声，大王抚掌大笑，别的赏赐并没有。',
       copper: 0
     },
     {
       name: '沉船',
-      text: '探索队在{山}背阴处找到一艘搁浅的古船，舱底散着十五串铜钱，还带着海水的腥气。',
+      text: '{山}背阴处露出一截船骨，舱底散着十五串铜钱，还带着海水的腥气。',
       copper: 15
     },
     {
-      name: '云雾',
-      text: '探索队回话说：越往山里走云雾越重，隐约还有更大的东西盘在山腹里等着。众人不敢再往前。',
+      // 这条是钩子：不写"打道回府"，写"里面还有"，让大王自己接着掏钱
+      name: '更深',
+      text: '探索队自{山}的云雾里折回，人人脸色发白，眼里却压不住光。他们在山腹撞见一道石门，门缝里透出金光，' +
+        '风从门后涌出来，像潮水。领队跪在阶前只说了六个字——大王，里面还深。再拨一回钱粮，臣愿再往里走一程。',
       copper: 0
     },
     {
@@ -512,7 +514,10 @@
       this.log(`【${this.factionName(fid)}】遣人进「${mname}」探索（-${cost} 铜钱）。${say}` +
         (gain ? `（+${gain} 铜钱）` : ''), 'lore',
         { kind: 'explore', faction: fid, mountain: m.id, cost, event: ev.name, copper: gain });
-      return { ok: true, cost, gain, event: ev, text: say };
+      return {
+        ok: true, cost, gain, event: ev, text: say,
+        mountain: { id: m.id, name: mname }, faction: fid, factionName: this.factionName(fid)
+      };
     }
 
     /** 祭祀：先扣一大笔铜钱，再随机抽一件事（三件里一件，多半是白烧） */
@@ -532,7 +537,10 @@
       this.log(`【${this.factionName(fid)}】在「${mname}」设坛祭祀（-${cost} 铜钱）。${say}` +
         (gain ? `（+${gain} 铜钱）` : ''), 'lore',
         { kind: 'sacrifice', faction: fid, mountain: m.id, cost, event: ev.name, copper: gain });
-      return { ok: true, cost, gain, event: ev, text: say };
+      return {
+        ok: true, cost, gain, event: ev, text: say,
+        mountain: { id: m.id, name: mname }, faction: fid, factionName: this.factionName(fid)
+      };
     }
 
     /* =========================================================

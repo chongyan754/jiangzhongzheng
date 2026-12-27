@@ -384,6 +384,7 @@
           if (!res.ok) return '进山失败：' + res.reason;
           app.refreshAll();
           app.refreshPanel();
+          if (app.showMountainEvent) app.showMountainEvent(res, 'explore');
           return '';   // 战报会自动回显，别再重复打一遍
         }
 
@@ -394,6 +395,7 @@
           if (!res.ok) return '祭祀失败：' + res.reason;
           app.refreshAll();
           app.refreshPanel();
+          if (app.showMountainEvent) app.showMountainEvent(res, 'sacrifice');
           return '';   // 战报会自动回显，别再重复打一遍
         }
 
