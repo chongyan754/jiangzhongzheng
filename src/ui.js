@@ -1216,15 +1216,19 @@
     /* ---------------- 灭国：敌首的两种下场 ---------------- */
 
     /** 把 game.elimQueue 里攒下的灭国事件取出来处理。
-     *  只有"跟你有关"的才弹窗：你灭的、或你被灭的；AI 互相吃掉的只留在战报里。 */
+     *  只有"跟你有关"的才弹窗：你灭的、或你被灭的；AI 互相吃掉的只留在战报里。
+     *  判"你"要用 playerFaction()：回合推进时 game.current 是"正在行动的 AI"，
+     *  拿它比会把 AI 之间的战事当成你打的（每回合结束乱弹灭国卡的老根子）。 */
     drainElim() {
       const g = this.game;
       if (!g || !g.elimQueue || !g.elimQueue.length) return false;
+      const player = g.playerFaction();
       const queue = g.elimQueue.splice(0, g.elimQueue.length);
+      if (player == null) return false;        // 全 AI（托管）就没人需要这张卡
       let opened = false;
       for (const e of queue) {
-        if (e.faction === g.current) { this.showPlayerFate(e); opened = true; }
-        else if (e.by === g.current) { this.showVictoryFate(e); opened = true; }
+        if (e.faction === player) { this.showPlayerFate(e); opened = true; }
+        else if (e.by === player) { this.showVictoryFate(e); opened = true; }
       }
       return opened;
     },

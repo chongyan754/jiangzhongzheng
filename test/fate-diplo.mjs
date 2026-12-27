@@ -184,16 +184,19 @@ console.log('--- 灭国判定：只在你参与的进攻里算 ---');
   ok((g.elimQueue || []).length === 0, '队列也是空的');
 
   // (b) 玩家没动手，AI 之间互吃 → 不进队列（免得你什么都没干就弹灭国）
+  //     关键点：回合推进时 current 会被改成"正在行动的 AI"，这里照样模拟出来
   const h = blank(67);
   h.nodes[idx(2, 2)].owner = 2; h.nodes[idx(2, 3)].owner = 2;
   h.nodes[idx(3, 2)].owner = 1; h.nodes[idx(3, 3)].owner = 1;
   h.recompute();
+  h.current = 2;                                  // ← 轮到第 2 家 AI 行动（真回合里就是这样）
+  ok(h.playerFaction() === 0, 'current 是 AI，但 playerFaction() 还是第 0 家');
   const wh = h.nodes.find(n => n.owner === 1 && n.building === 'warehouse');
   const from2 = idx(2, 2);
   h.nodes[from2].soldier = 4; h.nodes[from2].acted = false;
   const b = h.move(from2, wh.id);
   ok(b.ok, 'AI 打 AI 的进攻照常成立');
-  ok(b.eliminated.length === 0, 'AI 之间互吃不算你的灭国');
+  ok(b.eliminated.length === 0, 'AI 之间互吃不算你的灭国（哪怕 current 就是它）');
   ok((h.elimQueue || []).length === 0, '不往队列里塞，UI 就不会弹窗');
 
   // (c) 别人把你打灭 → 照样要进队列（你得知道这局结束了）
@@ -201,11 +204,30 @@ console.log('--- 灭国判定：只在你参与的进攻里算 ---');
   k.nodes[idx(2, 2)].owner = 0;
   k.nodes[idx(3, 2)].owner = 1; k.nodes[idx(3, 3)].owner = 1;
   k.recompute();
+  k.current = 1;                                  // ← AI 正在行动
   const from3 = idx(3, 2);
   k.nodes[from3].soldier = 4; k.nodes[from3].acted = false;
   const c = k.move(from3, idx(2, 2));
   ok(c.ok && c.eliminated.length === 1 && c.eliminated[0].faction === 0,
     `你被灭照样报（第 ${c.eliminated[0].faction} 家出局，动手的是第 ${c.eliminated[0].by} 家）`);
+  ok((k.elimQueue || []).length === 1, '这条进了队列，UI 才会给你开「亡 国」');
+
+  // (d) 你主动去打别人 → 照常报
+  const m = blank(73);
+  m.nodes[idx(2, 2)].owner = 0; m.nodes[idx(2, 3)].owner = 0;
+  m.nodes[idx(3, 2)].owner = 2; m.nodes[idx(3, 3)].owner = 2;
+  m.recompute();
+  m.current = 0;
+  const mwh = m.nodes.find(n => n.owner === 2 && n.building === 'warehouse');
+  const from4 = idx(2, 2);
+  m.nodes[from4].soldier = 4; m.nodes[from4].acted = false;
+  const d = m.move(from4, mwh.id);
+  ok(d.ok && d.eliminated.length === 1 && d.eliminated[0].by === 0, '你打灭一家 → 照常报，by 是你');
+
+  // (e) 托管（玩家那家也标成 AI）→ 没有"你"，谁都不弹
+  const t = blank(79);
+  t.factions[0].ai = true;
+  ok(t.playerFaction() === null, 'AI 托管时 playerFaction() 为 null');
 }
 
 console.log('\n' + (fails === 0 ? '外交与灭国全部通过 ✅' : `失败 ${fails} 项 ❌`));
