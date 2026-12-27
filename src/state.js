@@ -445,11 +445,14 @@
     }
 
     /** 小兵名跟着兵走：有兵没名 → 现起；没兵却还留着名 → 清掉。
-     *  撤回、读老档、兵被打死之后都靠它对齐。 */
+     *  撤回、读老档、兵被打死之后都靠它对齐（已有的名字一律不动）。 */
     _fixSoldierNames() {
+      if (!this._usedNames) this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set(), leader: new Set() };
+      const used = this._usedNames.soldier || (this._usedNames.soldier = new Set());
       for (const n of this.nodes) {
         if (!n.soldier) { if (n.soldierName) n.soldierName = null; continue; }
-        if (!n.soldierName) n.soldierName = this._pickName('soldier');
+        if (!n.soldierName) { n.soldierName = this._pickName('soldier'); continue; }
+        used.add(n.soldierName);      // 撤回退回来的名字要占回坑位，免得以后又发一次同样的名
       }
     }
 
@@ -1200,7 +1203,11 @@
      * ========================================================= */
     snapshot() {
       return {
-        nodes: this.nodes.map(n => ({ owner: n.owner, building: n.building, soldier: n.soldier, acted: n.acted, treasury: n.treasury })),
+        nodes: this.nodes.map(n => ({
+          owner: n.owner, building: n.building, soldier: n.soldier, acted: n.acted, treasury: n.treasury,
+          // 小兵名必须一起快照：名字是跟着兵走的，只回滚 soldier 就会留下"兵回去了、名字还在原地"
+          soldierName: n.soldierName || null
+        })),
         current: this.current,
         round: this.round,
         graves: this.graves.slice()
@@ -1252,8 +1259,9 @@
         // 日志整份带走（结构化字段一并保留，读档后战报能原样接着看）
         logs: this.logs.map(l => Object.assign({}, l)),
         history: hist.map(s => ({
-          // 快照压成"每节点 5 个数的数组"，5 万格的大图也不会把存档撑到几十 MB
-          k: s.nodes.map(x => [x.owner, x.building, x.soldier, x.acted ? 1 : 0, x.treasury]),
+          // 快照压成"每节点几个数/串"，5 万格的大图也不会把存档撑到几十 MB
+          // 第 6 项是小兵名（1.7.3 起）：没有它就撤回后名字会错位
+          k: s.nodes.map(x => [x.owner, x.building, x.soldier, x.acted ? 1 : 0, x.treasury, x.soldierName || '']),
           current: s.current, round: s.round,
           graves: s.graves || [], faction: s.faction, turnId: s.turnId
         }))
@@ -1328,11 +1336,18 @@
       this.history = (data.history || []).map(s => {
         if (s.k) {
           return {
-            nodes: s.k.map(a => ({ owner: a[0] == null ? null : a[0], building: a[1] || null, soldier: a[2] || 0, acted: !!a[3], treasury: a[4] || 0 })),
+            nodes: s.k.map(a => ({
+              owner: a[0] == null ? null : a[0], building: a[1] || null, soldier: a[2] || 0,
+              acted: !!a[3], treasury: a[4] || 0,
+              soldierName: a[5] || null        // 老存档没这一项 → null，撤回时由 _fixSoldierNames 补
+            })),
             current: s.current, round: s.round, graves: s.graves || [], faction: s.faction, turnId: s.turnId
           };
         }
-        return { nodes: s.nodes, current: s.current, round: s.round, graves: s.graves || [], faction: s.faction, turnId: s.turnId };
+        return {
+          nodes: (s.nodes || []).map(n => Object.assign({ soldierName: null }, n)),
+          current: s.current, round: s.round, graves: s.graves || [], faction: s.faction, turnId: s.turnId
+        };
       });
       if (this.rng && this.rng.setState) this.rng.setState(data.rngState | 0);
 
@@ -1398,10 +1413,13 @@
         const o = s.nodes[i];
         n.owner = o.owner; n.building = o.building; n.soldier = o.soldier;
         n.acted = o.acted; n.treasury = o.treasury;
+        // 名字也一起退回去（老存档的历史快照里没有这一项 → 交给 _fixSoldierNames 补）
+        n.soldierName = o.soldierName || null;
       });
       this.current = s.current;
       this.round = s.round;
       this.graves = (s.graves || []).slice();
+      this._fixSoldierNames();   // 只有"有兵没名"才会现起，已有的名字原样不动
       this.recompute();
       this.log('已撤回一步', 'sys');
       return { ok: true };
