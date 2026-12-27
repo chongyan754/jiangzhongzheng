@@ -62,6 +62,7 @@ class El {
 const ids = ['board', 'boardWrap', 'btnAI', 'btnEndTurn', 'btnFit', 'btnLoad', 'btnSound', 'btnUndo',
   'cmdInput', 'consoleLog', 'dropHint', 'filePicker', 'hudFaction', 'hudGold', 'hudRegions',
   'hudRound', 'hudSoldiers', 'nodeActions', 'nodeBlock', 'nodeCoord', 'nodeInfo',
+  'mtnActions', 'loreActions',
   'factionTag', 'factionInfo'];
 const els = {};
 for (const id of ids) els[id] = new El(id === 'board' ? 'canvas' : 'div', id);
@@ -156,6 +157,45 @@ try {
       App.endPaint();
     }
     App.setBatchMode(false);
+  }
+
+  // 山：点山 → 右侧面板变成"山的详情 + 进山探索 / 祭祀 / 改名"
+  {
+    const m = App.game.mountains[0];
+    if (m) {
+      App.selectMountain(m.id);
+      ok(App.renderer.view.selectedMountain === m.id && App.renderer.view.selected === null, '选中山：与选中格子互斥');
+      ok(String(els.nodeInfo.innerHTML).indexOf(m.name) >= 0, `面板里写着山名「${m.name}」`);
+      ok(els.mtnActions.hidden === false && els.nodeActions.hidden === true, '山的选项亮出来、招兵按钮收起来');
+      ok(App._btnExplore && App._btnSacrifice && App._btnMtnRename && els.mtnActions.children.length === 3,
+        '进山探索 / 祭祀 / 为山命名 三个按钮都在');
+      const touch = App.game.mountainTouchesFaction(m, App.game.current);
+      ok(App._btnExplore.disabled === !touch, `只有贴着山的势力才能点进山探索（现在${touch ? '能' : '不能'}）`);
+      App.selectNode(App.game.nodes.find(n => n.owner === App.game.current).id);
+      ok(App.renderer.view.selectedMountain === null && els.mtnActions.hidden === true, '选回格子：山的选择被清掉、按钮收起来');
+    } else {
+      ok(false, '地形图上应当有山');
+    }
+  }
+
+  // 山的两个选项：贴着了就能点，点一下真扣钱、真进战报
+  {
+    const m = App.game.mountains[0];
+    const nb = App.game.mountainNeighbors(m)[0];
+    const n = App.game.nodes[nb];
+    n.owner = App.game.current;
+    App.game.recompute();
+    const regs = App.game.regionsOf(App.game.current).filter(r => r.warehouse);
+    if (regs.length) { regs[0].warehouse.treasury = 120; App.game._syncCopper(regs[0]); }
+    App.selectMountain(m.id);
+    ok(App._btnExplore.disabled === false, '领土贴上这座山之后，「进山探索」可以点');
+    ok(App._btnSacrifice.disabled === false, '「祭祀」也可以点');
+    const before = App.game.copperOfFaction(App.game.current);
+    App.doMountain('explore');
+    const after = App.game.copperOfFaction(App.game.current);
+    ok(after !== before, `点了进山：铜钱 ${before} → ${after}`);
+    ok(App.game.logs.some(l => l.kind === 'explore'), '进山这件事进了战报');
+    ok(String(els.nodeInfo.innerHTML).indexOf('山体') >= 0, '刷完面板还是那座山（没被顺手清掉）');
   }
 
   // 交互：拖动、缩放、选中、结束回合

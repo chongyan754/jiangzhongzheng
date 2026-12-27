@@ -28,7 +28,9 @@
   const LOD = {
     emoji: 16,     // 这一级以上才画 emoji / 文字
     grid: 6,       // 这一级以上才画格线与白边
-    dot: 3.2       // 这一级以上才画小兵/建筑的点
+    dot: 3.2,      // 这一级以上才画小兵/建筑的点
+    cellName: 26,  // 这一级以上才画格子名（8px 以下的中文就是一团墨，干脆不画）
+    mtnName: 8     // 这一级以上才画山名
   };
 
   class GridRenderer {
@@ -43,6 +45,8 @@
         hover: null,
         targets: new Map(),
         actingFaction: null,
+        selectedMountain: null,   // 选中的山（id），和 selected 互斥
+        hoverMountain: null,
         flags: cfg.flags,
         zoom: 1
       };
@@ -178,6 +182,16 @@
       if (x < 0 || y < 0 || x >= this.width || y >= this.height) return null;
       const n = this.game.graph.nodeAt(x, y);
       return n ? n.id : null;
+    }
+
+    /** 点在山上 → 返回那座山（点不在山里返回 null）。山不可占领，所以单独一条命中路径。 */
+    mountainAt(clientX, clientY) {
+      const g = this.game;
+      if (!g || !g.mountainAt) return null;
+      const r = this.canvas.getBoundingClientRect();
+      const x = Math.floor((clientX - r.left - this.tx) / this.scale);
+      const y = Math.floor((clientY - r.top - this.ty) / this.scale);
+      return g.mountainOf(x, y);
     }
 
     roundRect(ctx, x, y, w, h, r) {
@@ -498,6 +512,44 @@
         }
       }
 
+      // 5.5) 名字：格子名（放大到看得清才画）与山名（画在山的重心）
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (s >= LOD.cellName) {
+        const ix0 = Math.max(0, v.x0), iy0 = Math.max(0, v.y0);
+        const ix1 = Math.min(this.width - 1, v.x1), iy1 = Math.min(this.height - 1, v.y1);
+        ctx.font = `${Math.max(8, Math.round(s * 0.24))}px ${C.font}`;
+        for (let y = iy0; y <= iy1; y++) {
+          for (let x = ix0; x <= ix1; x++) {
+            const nd = this.nodeAt(x, y);
+            if (!nd || !nd.name) continue;
+            // 有兵/有建筑的格子：名字让到上沿，别压住图标；空格子居中写
+            const busy = !!(nd.soldier || nd.building);
+            const tx = this.tx + x * s + s / 2;
+            const ty = this.ty + y * s + s * (busy ? 0.15 : 0.5);
+            ctx.fillStyle = 'rgba(0,0,0,0.55)';
+            ctx.fillText(nd.name, tx + 0.9, ty + 0.9);
+            ctx.fillStyle = nd.owner === null ? 'rgba(214,223,236,0.68)' : 'rgba(255,255,255,0.92)';
+            ctx.fillText(nd.name, tx, ty);
+          }
+        }
+      }
+
+      // 5.6) 山名
+      if (s >= LOD.mtnName && g.mountains && g.mountains.length) {
+        ctx.font = `${Math.round(Math.min(30, Math.max(11, s * 0.32)))}px ${C.font}`;
+        for (const m of g.mountains) {
+          if (!m.name) continue;
+          const mx = this.tx + m.cx * s, my = this.ty + m.cy * s;
+          if (mx < -100 || my < -80 || mx > this.cssW + 100 || my > this.cssH + 80) continue;
+          ctx.fillStyle = 'rgba(8,10,14,0.55)';
+          ctx.fillText(m.name, mx + 1.2, my + 1.2);
+          ctx.fillStyle = 'rgba(236,241,250,0.82)';
+          ctx.fillText(m.name, mx, my);
+        }
+      }
+
+
       // 6) 上回合因为欠军费溃散的格子：十字架，下一回合自动消失
       if (g.graves && g.graves.length) {
         for (const gv of g.graves) {
@@ -556,6 +608,25 @@
           ctx.lineWidth = Math.min(2.5, Math.max(1.2, s * 0.12));
           ctx.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
         }
+      }
+
+      // 9) 山：悬停描一圈细白边，选中的山每格描金边
+      const mtnRing = (m, style, lw) => {
+        if (!m) return;
+        ctx.strokeStyle = style;
+        ctx.lineWidth = lw;
+        for (let i = 0; i < m.cells.length; i += 2) {
+          const x = m.cells[i], y = m.cells[i + 1];
+          if (x < v.x0 - 1 || x > v.x1 + 1 || y < v.y0 - 1 || y > v.y1 + 1) continue;
+          ctx.strokeRect(this.tx + x * s + 1, this.ty + y * s + 1, s - 2, s - 2);
+        }
+      };
+      if (this.view.hoverMountain != null && this.view.hoverMountain !== this.view.selectedMountain) {
+        mtnRing(g.mountains && g.mountains[this.view.hoverMountain], 'rgba(255,255,255,0.45)', 1.4);
+      }
+      if (this.view.selectedMountain != null) {
+        mtnRing(g.mountains && g.mountains[this.view.selectedMountain],
+          'rgba(255,214,102,0.95)', Math.min(2.4, Math.max(1.2, s * 0.1)));
       }
 
       this.lastDrawMs = ((global.performance && global.performance.now) ? global.performance.now() : Date.now()) - t0;
