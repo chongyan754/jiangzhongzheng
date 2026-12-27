@@ -33,6 +33,7 @@
         actingFaction: null,
         selectedMountain: null,   // 异形图没有"山"，留字段只是为了两条渲染路径的接口一致
         hoverMountain: null,
+        nameMode: 'default',      // 名字显示：default（只写无主地名 + 2 级以上兵名）/ all / off
         flags: cfg.flags,
         zoom: 1
       };
@@ -380,16 +381,28 @@
             ctx.strokeStyle = 'rgba(12,14,18,0.85)';
             ctx.stroke();
           }
+          // 小兵名：和网格模式同一套规则（默认只写 2 级及以上）
+          const nmMode = this.view.nameMode || 'default';
+          if (nmMode !== 'off' && n.soldierName && (nmMode === 'all' || n.soldier >= 2) && Rs >= 18) {
+            ctx.font = `${Math.round(Math.min(18, Math.max(9, Rs * 0.42)))}px ${this.cfg.render.font}`;
+            ctx.lineWidth = Math.max(2, Rs * 0.16);
+            ctx.strokeStyle = 'rgba(8,10,14,0.88)';
+            ctx.strokeText(n.soldierName, p.x, p.y + rad + Math.max(8, Rs * 0.5));
+            ctx.fillStyle = mine ? 'rgba(255,230,150,0.96)' : 'rgba(255,255,255,0.9)';
+            ctx.fillText(n.soldierName, p.x, p.y + rad + Math.max(8, Rs * 0.5));
+          }
         }
       }
 
-      // 4.4) 格子名：圆够大才写，写在点的下方
-      if (R >= 7) {
+      // 4.4) 格子名：圆够大才写，写在点的下方（默认只写无主的 + 选中那格）
+      const nameMode = this.view.nameMode || 'default';
+      if (R >= 7 && nameMode !== 'off') {
         ctx.font = `${Math.round(Math.min(20, Math.max(8, R * 0.42)))}px ${this.cfg.render.font}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const n of g.nodes) {
           if (!n.name || !vis[n.id]) continue;
+          if (nameMode === 'default' && n.owner !== null && n.id !== this.view.selected) continue;
           const p = pts[n.id];
           const dy = this.radOf(n.id) + Math.max(7, R * 0.5);
           ctx.fillStyle = 'rgba(0,0,0,0.55)';

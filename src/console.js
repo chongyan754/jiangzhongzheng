@@ -151,6 +151,7 @@
             '  sacrifice [山id]           设坛祭祀（花铜钱，不写 id 就用选中的山）',
             '  xiwen | 檄文 <一段话>      张布檄文，遍示全图（纯摆设，只进战报）',
             '  map grid|terrain           换内置地图：纯网格 / 带山的地形图（会重开一局）',
+            '  names [默认|全显|全隐]     地图上的名字怎么显示（= 右侧「名称」按钮，不写参数就循环切换）',
             '  clear                     清屏'
           ].join('\n');
 
@@ -409,6 +410,17 @@
           const tag = app.loadBuiltinMap(a[0]);
           if (!tag) return '用法：map grid（纯网格 20×20）｜ map terrain（带山的地形图 20×20）';
           return '';   // 换图这条战报会自动回显，不再重复
+        }
+
+        case 'names': case 'labels': case '名称': case '名字显示': {
+          const mode = app.setNamesMode(a[0] || null);
+          const LABEL = {
+            default: '默认：无主的地名 + 2 级及以上小兵的名字 + 山名',
+            all: '全显：所有地名、所有小兵的名字都写出来',
+            off: '全隐：地图上一个字都不写（地名去右侧面板看）'
+          };
+          app.refreshPanel();
+          return `名字显示：${LABEL[mode]}  （names 不加参数可以三档循环）`;
         }
 
         // game | game=6 ：立刻重开一局，指定初始势力数
