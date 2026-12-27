@@ -822,7 +822,76 @@
       }
       if (global.SFX) global.SFX.play(kind === 'explore' ? 'down' : 'buyCastle');
       this.refreshAll();
-      // 战报会自动回显到控制台（game.log → console），这里不再重复打一遍
+      // 结果开个弹窗念出来（战报里也有一份，别只让它躺在日志里）
+      this.showMountainEvent(res, kind);
+    },
+
+    /* ---------------- 山：事件的仪式弹窗 ---------------- */
+
+    /** 进山 / 祭祀的结果弹窗。分两段出现：先"焚香"，再落地事件文案与赏金。
+     *  回车 / Esc / 点任意处 都能关。 */
+    showMountainEvent(res, kind) {
+      const d = global.document;
+      if (!d || !d.body || !res) return null;
+      const isExplore = kind !== 'sacrifice';
+      const old = d.querySelector && d.querySelector('.omen-modal');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+
+      const mk = (tag, cls, txt) => {
+        const el = d.createElement(tag);
+        if (cls) el.className = cls;
+        if (txt != null) el.textContent = txt;
+        return el;
+      };
+
+      const mask = mk('div', 'omen-modal');
+      const card = mk('div', 'omen-card ' + (isExplore ? 'omen-explore' : 'omen-sacrifice'));
+
+      const kick = mk('div', 'omen-kick', isExplore ? '遣 人 进 山' : '设 坛 祭 祀');
+      const mtn = mk('div', 'omen-mtn', `「${(res.mountain && res.mountain.name) || '无名之山'}」`);
+      const cost = mk('div', 'omen-cost', `-${res.cost} 铜钱`);
+      const seal = mk('div', 'omen-seal', (res.factionName || '').slice(0, 1));
+
+      const dots = mk('div', 'omen-dots');
+      dots.appendChild(mk('span', 'omen-dot'));
+      dots.appendChild(mk('span', 'omen-dot'));
+      dots.appendChild(mk('span', 'omen-dot'));
+
+      const text = mk('p', 'omen-text', res.text);
+      const gain = res.gain ? mk('div', 'omen-gain', `+${res.gain} 铜钱`) : null;
+      const event = mk('div', 'omen-event', res.event && res.event.name ? `· ${res.event.name} ·` : '');
+      const foot = mk('div', 'omen-foot', '按 回车 / Esc 或点任意处 收起');
+
+      card.appendChild(seal);
+      card.appendChild(kick);
+      card.appendChild(mtn);
+      card.appendChild(cost);
+      card.appendChild(dots);
+      card.appendChild(text);
+      if (gain) card.appendChild(gain);
+      card.appendChild(event);
+      card.appendChild(foot);
+      mask.appendChild(card);
+      d.body.appendChild(mask);
+
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        if (d.removeEventListener) d.removeEventListener('keydown', onKey, true);
+        const host = (mask.parentNode && mask.parentNode.removeChild) ? mask.parentNode : d.body;
+        if (host && host.removeChild) host.removeChild(mask);
+      };
+      const onKey = (e) => {
+        const k = e && e.key;
+        if (k === 'Enter' || k === 'Escape' || k === ' ' || k === 'Spacebar') {
+          if (e.preventDefault) e.preventDefault();
+          close();
+        }
+      };
+      if (d.addEventListener) d.addEventListener('keydown', onKey, true);
+      mask.addEventListener('click', close);
+      return { mask, card, close };
     },
 
     /* ---------------- 改名 / 檄文 ---------------- */

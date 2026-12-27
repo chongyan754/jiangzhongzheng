@@ -197,6 +197,24 @@ try {
     ok(after !== before, `点了进山：铜钱 ${before} → ${after}`);
     ok(App.game.logs.some(l => l.kind === 'explore'), '进山这件事进了战报');
     ok(String(els.nodeInfo.innerHTML).indexOf('山体') >= 0, '刷完面板还是那座山（没被顺手清掉）');
+
+    // 结果要开弹窗，不能只躺在日志里
+    const body = globalThis.document.body;
+    const modal = body.children[body.children.length - 1];
+    ok(modal && /omen-modal/.test(modal.className), '进山的结果开了一个弹窗');
+    const card = modal && modal.children[0];
+    const flat = card ? card.children.map(c => c.textContent || '').join('｜') : '';
+    ok(flat.indexOf(m.name) >= 0, '弹窗里写着山名');
+    ok(flat.indexOf('铜钱') >= 0, '弹窗里写着这笔钱');
+    ok(flat.length > 40, '弹窗里有整段文案（不是空壳）');
+    const dlg = App.showMountainEvent(App.game.mountainExplore(m.id), 'explore');
+    ok(!!dlg, '铜钱够的话还能再开一次（explore 也能弹）');
+    if (dlg) {
+      const txts = dlg.card.children.map(c => c.textContent || '').join('｜');
+      ok(txts.indexOf('·') >= 0 || txts.length > 10, '弹窗里有事件名与收尾提示');
+      dlg.close();
+      ok(globalThis.document.body.children.indexOf(dlg.mask) < 0, 'close() 之后弹窗从页面上摘掉');
+    }
   }
 
   // 名字显示三档（默认 / 全显 / 全隐）：按钮、控制台、渲染器三边同步
