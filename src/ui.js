@@ -38,6 +38,7 @@
 
       if (global.DEFAULT_MAP) {
         try {
+          this.builtin = (global.DEFAULT_MAP === global.MAP_PLAIN) ? 'plain' : 'terrain';
           this.loadGraph(global.GraphBuilder.fromJSON(global.DEFAULT_MAP), { seed: 20261205 });
         } catch (e) {
           this.console.print('内置地图不可用：' + e.message, 'bad');
@@ -45,6 +46,20 @@
       } else {
         this.hint.classList.remove('hidden');
       }
+    },
+
+    /** 换一张内置地图（控制台 map grid / map terrain 用）。会重开一局。 */
+    loadBuiltinMap(which) {
+      const w = String(which || '').toLowerCase();
+      let obj = null, tag = '';
+      if (w === 'plain' || w === 'grid' || w === '网格' || w === '平地') { obj = global.MAP_PLAIN; tag = '纯网格 20×20（没有山）'; }
+      else if (w === 'terrain' || w === '山' || w === '地形') { obj = global.MAP_TERRAIN; tag = '地形 20×20（带山）'; }
+      if (!obj) return null;
+      this.builtin = (obj === global.MAP_PLAIN) ? 'plain' : 'terrain';
+      const g = global.GraphBuilder.fromJSON(obj);
+      this.loadGraph(g, { seed: (Math.random() * 1e9) | 0 });
+      this.game.log(`已换成内置地图：${tag}`, 'sys');
+      return tag;
     },
 
     /* ---------------- 地图 / 对局装载 ---------------- */
@@ -66,6 +81,8 @@
       this.renderer.attach(this.game);
       this.wrapRenderer();
       this.renderer.view.selected = null;
+      this.renderer.view.selectedMountain = null;
+      this.renderer.view.hoverMountain = null;
       this.renderer.view.targets.clear();
 
       if (opts.save) {
@@ -201,13 +218,19 @@
       cv.addEventListener('mousemove', (e) => {
         if (this._dragging) return;
         const id = this.renderer.hitTest(e.clientX, e.clientY);
-        if (id !== this.renderer.view.hover) {
+        // 不在格子上就有可能在山里：山单独一条命中路径
+        const m = (id == null && this.renderer.mountainAt)
+          ? this.renderer.mountainAt(e.clientX, e.clientY) : null;
+        const mid = m ? m.id : null;
+        if (id !== this.renderer.view.hover || mid !== this.renderer.view.hoverMountain) {
           this.renderer.view.hover = id;
+          this.renderer.view.hoverMountain = mid;
           this.redraw();
         }
       });
       cv.addEventListener('mouseleave', () => {
         this.renderer.view.hover = null;
+        this.renderer.view.hoverMountain = null;
         this.redraw();
       });
 
@@ -444,7 +467,12 @@
     onCanvasClick(e) {
       const id = this.renderer.hitTest(e.clientX, e.clientY);
       const v = this.renderer.view;
-      if (id == null) { this.selectNode(null); return; }
+      if (id == null) {
+        const m = this.renderer.mountainAt ? this.renderer.mountainAt(e.clientX, e.clientY) : null;
+        if (m) { this.selectMountain(m.id); return; }
+        this.selectNode(null);
+        return;
+      }
       if (v.selected != null && v.targets.has(id)) {
         const res = this.game.move(v.selected, id);
         if (res.ok) { this.afterAction(); this.selectNode(id); return; }
@@ -456,6 +484,7 @@
       const v = this.renderer.view;
       const changed = id !== v.selected;
       v.selected = id;
+      v.selectedMountain = null;
       v.targets.clear();
       if (id != null && this.game) {
         const n = this.game.nodes[id];
@@ -465,6 +494,17 @@
           this.fillTargets(id);
         }
       }
+      this.refreshPanel();
+      this.redraw();
+    },
+
+    /** 选中一座山：和选中格子互斥，右侧面板会变成"山的详情 + 两个选项" */
+    selectMountain(id) {
+      const v = this.renderer.view;
+      v.selected = null;
+      v.targets.clear();
+      v.selectedMountain = id;
+      if (global.SFX) global.SFX.play('select');
       this.refreshPanel();
       this.redraw();
     },
@@ -688,6 +728,114 @@
       fb.textContent = `建堡垒 · ${R.fortressCost}`;
       fb.addEventListener('click', () => this.tryBuild());
       box.appendChild(fb);
+
+      // 山的两个选项：只有"你的领土直接贴着这座山"时才亮
+      const mbox = document.getElementById('mtnActions');
+      if (mbox) {
+        mbox.innerHTML = '';
+        const mk = (label, act, fn) => {
+          const b = document.createElement('button');
+          b.dataset.act = act;
+          b.textContent = label;
+          b.addEventListener('click', fn);
+          mbox.appendChild(b);
+          return b;
+        };
+        this._btnExplore = mk(`A 进山探索 · ${R.exploreCost}`, 'explore', () => this.doMountain('explore'));
+        this._btnSacrifice = mk(`B 祭祀 · ${R.sacrificeCost}`, 'sacrifice', () => this.doMountain('sacrifice'));
+        this._btnMtnRename = mk('为山命名', 'rename-mountain', () => this.doRename('mountain'));
+      }
+
+      // 改名 / 檄文：只有你自己的东西能改、只有你自己能写
+      const lbox = document.getElementById('loreActions');
+      if (lbox) {
+        lbox.innerHTML = '';
+        const mk = (label, act, fn) => {
+          const b = document.createElement('button');
+          b.dataset.act = act;
+          b.textContent = label;
+          b.addEventListener('click', fn);
+          lbox.appendChild(b);
+          return b;
+        };
+        this._btnCellName = mk('改地名…', 'rename-cell', () => this.doRename('cell'));
+        this._btnSoldierName = mk('给小兵改名…', 'rename-soldier', () => this.doRename('soldier'));
+        this._btnEdict = mk('张布檄文…', 'edict', () => this.doEdict());
+      }
+    },
+
+    /* ---------------- 山：进山探索 / 祭祀 ---------------- */
+
+    /** 点「进山探索」或「祭祀」：先扣铜钱，再抽一件事，文案进日志 */
+    doMountain(kind) {
+      const g = this.game;
+      if (!g) return;
+      if (this.busy) { this.console.print('AI 正在行动，等它跑完再下令', 'warn'); return; }
+      const mid = this.renderer.view.selectedMountain;
+      if (mid == null) return;
+      const res = kind === 'explore' ? g.mountainExplore(mid) : g.mountainSacrifice(mid);
+      if (!res.ok) {
+        this.console.print((kind === 'explore' ? '进山失败：' : '祭祀失败：') + res.reason, 'warn');
+        return;
+      }
+      if (global.SFX) global.SFX.play(kind === 'explore' ? 'down' : 'buyCastle');
+      this.refreshAll();
+      // 战报会自动回显到控制台（game.log → console），这里不再重复打一遍
+    },
+
+    /* ---------------- 改名 / 檄文 ---------------- */
+
+    /** 改名：kind = 'cell' | 'soldier' | 'mountain'（只对当前选中的目标生效） */
+    doRename(kind) {
+      const g = this.game;
+      if (!g) return;
+      if (this.busy) { this.console.print('AI 正在行动，等它跑完再改', 'warn'); return; }
+      const v = this.renderer.view;
+      let cur = '', target = null;
+      if (kind === 'mountain') {
+        const m = v.selectedMountain == null ? null : g.mountains[v.selectedMountain];
+        if (!m) { this.console.print('先在地图上点一座山', 'warn'); return; }
+        cur = m.name || '';
+        target = m.id;
+      } else {
+        const n = v.selected == null ? null : g.nodes[v.selected];
+        if (!n) { this.console.print('先在地图上点一个格子', 'warn'); return; }
+        cur = kind === 'soldier' ? (n.soldierName || '') : (n.name || '');
+        target = n.id;
+      }
+      const tip = kind === 'mountain' ? '给这座山起个名字：'
+        : kind === 'soldier' ? '给这名小兵赐个名字：' : '给这块地起个名字：';
+      const nv = global.prompt(tip, cur);
+      if (nv == null) return;
+      const res = g.rename(kind, target, nv);
+      if (!res.ok) { this.console.print('改名失败：' + res.reason, 'warn'); return; }
+      this.refreshPanel();
+      this.redraw();
+      if (this.minimap) { this.minimap.invalidate(); this.minimap.draw(); }
+    },
+
+    /** 写檄文：纯摆设，进日志 + 在地图上方挂一会儿 */
+    doEdict() {
+      const g = this.game;
+      if (!g) return;
+      if (this.busy) { this.console.print('AI 正在行动，等它跑完再写', 'warn'); return; }
+      const text = global.prompt('写点什么，张布全图（不改变任何数值）：', '');
+      if (text == null) return;
+      const res = g.publishEdict(text);
+      if (!res.ok) { this.console.print('檄文没发出去：' + res.reason, 'warn'); return; }
+      this.showEdict(res.text);
+    },
+
+    /** 檄文横幅：挂在屏幕上方九秒，自己淡掉（挂在 body 上，不跟着地图滚动） */
+    showEdict(text) {
+      if (!this.game || !global.document) return;
+      const old = global.document.querySelector('.edict-banner');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      const d = document.createElement('div');
+      d.className = 'edict-banner';
+      d.textContent = `檄文 · ${this.game.factionName(this.game.current)}：${text}`;
+      global.document.body.appendChild(d);
+      global.setTimeout(() => { if (d.parentNode) d.parentNode.removeChild(d); }, 9000);
     },
 
     refreshAll() {
@@ -810,8 +958,11 @@
       const box = document.getElementById('nodeInfo');
       const coord = document.getElementById('nodeCoord');
       const id = this.renderer.view.selected;
+      const mtnId = this.renderer.view.selectedMountain;
+      const nodeBox = document.getElementById('nodeActions');
+      const mtnBox = document.getElementById('mtnActions');
 
-      // 按钮可用性
+      // 按钮可用性（选中的是格子时才有意义）
       const btns = document.querySelectorAll('#nodeActions button');
       btns.forEach(b => {
         if (b.dataset.act === 'recruit') {
@@ -825,15 +976,43 @@
           b.title = chk.ok ? `花费 ${g.rules.fortressCost}` : chk.reason;
         }
       });
+      if (nodeBox) nodeBox.hidden = mtnId != null;
+      if (mtnBox) mtnBox.hidden = mtnId == null;
 
-      if (id == null) {
+      if (mtnId != null) {
+        // ---- 选中一座山 ----
+        const m = g.mountains ? g.mountains[mtnId] : null;
+        coord.textContent = '· 山';
+        if (!m) {
+          box.innerHTML = '<span class="muted">这座山不在了</span>';
+        } else {
+          const mine = g.current;
+          const touch = g.mountainTouchesFaction(m, mine);
+          const owners = g.mountainFactions(m);
+          const gold = g.copperOfFaction(mine);
+          const rows = [];
+          rows.push(`<span class="k">山名</span> <b>${m.name || '无名之山'}</b>`);
+          rows.push(`<span class="k">山体</span> ${m.cells.length / 2} 格 · 不可占领、不可驻军`);
+          rows.push(`<span class="k">接壤</span> ` + (owners.length
+            ? owners.map(o => `<span class="swatch" style="background:${g.factionColor(o.fid)}"></span>${g.factionName(o.fid)}`).join('、')
+            : '<span class="muted">无人相接</span>'));
+          rows.push(`<span class="k">你的库存</span> ${gold} 铜钱`);
+          if (touch) {
+            rows.push(`<span class="k">可以动手</span> 你的领土正贴着这座山：派人进山，或设坛祭祀`);
+          } else {
+            rows.push(`<span class="muted">你的势力没有与这座山直接相接，进不去。</span>`);
+          }
+          box.innerHTML = rows.join('<br>');
+        }
+      } else if (id == null) {
         coord.textContent = '—';
-        box.innerHTML = '<span class="muted">点击地图格子查看详情</span>';
+        box.innerHTML = '<span class="muted">点击地图格子查看详情；点山可以探索 / 祭祀</span>';
       } else {
         const n = g.nodes[id];
         const r = g.regionOf(id);
         coord.textContent = `(${n.x}, ${n.y}) · #${n.id}`;
         const rows = [];
+        rows.push(`<span class="k">地名</span> 「${n.name || '无名'}」`);
         rows.push(`<span class="k">归属</span> <span class="swatch" style="background:${g.factionColor(n.owner)}"></span>${g.factionName(n.owner)}`);
         if (r) {
           rows.push(`<span class="k">图</span> <code>${r.key}</code> · 格${r.nodes.length} · 铜钱${r.copper}` +
@@ -846,7 +1025,8 @@
         }
         if (n.building === 'warehouse') rows.push(`<span class="k">建筑</span> 仓库（库存 ${n.treasury}）`);
         else if (n.building === 'fortress') rows.push(`<span class="k">建筑</span> 堡垒`);
-        if (n.soldier) rows.push(`<span class="k">小兵</span> ${n.soldier} 级 ${n.acted ? '<span class="muted">（已行动）</span>' : '<span style="color:var(--good)">（可行动）</span>'}`);
+        if (n.soldier) rows.push(`<span class="k">小兵</span> ${n.soldier} 级「${n.soldierName || '无名'}」 ` +
+          (n.acted ? '<span class="muted">（已行动）</span>' : '<span style="color:var(--good)">（可行动）</span>'));
         if (n.soldier && n.owner === g.current && !n.acted) {
           let mv = 0, atk = 0;
           for (const [, kind] of this.renderer.view.targets) kind === 'move' ? mv++ : atk++;
@@ -855,7 +1035,37 @@
         box.innerHTML = rows.join('<br>');
       }
 
+      this.refreshNameButtons();
       this.refreshFactionInfo();
+    },
+
+    /** 改名 / 檄文 / 山中两个选项的可用状态：只有"你自己的"才能动 */
+    refreshNameButtons() {
+      const g = this.game;
+      if (!g) return;
+      const v = this.renderer.view;
+      const f = g.factions[g.current];
+      const human = !!(f && !f.ai);
+      const node = v.selected == null ? null : g.nodes[v.selected];
+      const m = (v.selectedMountain == null || !g.mountains) ? null : g.mountains[v.selectedMountain];
+      const mineNode = !!node && node.owner === g.current;
+      const set = (el, ok, tip) => { if (!el) return; el.disabled = !ok; el.title = tip || ''; };
+
+      // 选中山的时候，"改地名 / 给小兵改名"收起来（山有自己的改名按钮），檄文照旧
+      if (this._btnCellName) this._btnCellName.hidden = !!m;
+      if (this._btnSoldierName) this._btnSoldierName.hidden = !!m;
+
+      set(this._btnCellName, human && mineNode, human ? '只能改自己的格子' : '轮到你自己的回合、且不是 AI 托管时才能改名');
+      set(this._btnSoldierName, human && mineNode && !!node.soldier, '只能改自己麾下的小兵');
+      set(this._btnEdict, human, human ? '写一句话张布全图（纯摆设）' : '只有你自己能写檄文');
+      set(this._btnMtnRename, human && !!m && g.mountainTouchesFaction(m, g.current), '只能改与自己领土相接的山');
+
+      const gold = g.copperOfFaction(g.current);
+      const canTouch = human && !!m && g.canUseMountain(m, g.current).ok;
+      set(this._btnExplore, canTouch && gold >= g.rules.exploreCost,
+        !m ? '先点一座山' : (canTouch ? `花 ${g.rules.exploreCost} 铜钱派人进山` : '你的势力没有与这座山相接'));
+      set(this._btnSacrifice, canTouch && gold >= g.rules.sacrificeCost,
+        !m ? '先点一座山' : (canTouch ? `花 ${g.rules.sacrificeCost} 铜钱设坛祭祀` : '你的势力没有与这座山相接'));
     },
 
     /** 选中格子属于哪家势力：这块「图」的收支 + 它是什么类型的 AI。

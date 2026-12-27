@@ -139,12 +139,18 @@
             '                            aichance                    看现状',
             '                            aichance builder 0 bullyfort 2   一次改两个，攒着',
             '                            aichance apply              按新权重重开',
-            '                            aichance reset              全部改回 1',
+            '                            aichance reset              恢复出厂配比（复古版 0、至尊版 0）',
             '  flag links                显示/隐藏无向图连边',
             '  seed <数字>               用指定种子重开',
             '  game [=] <数字>           立刻重开一局，指定初始势力数（game=6）',
             '  restart                   重开（势力数用默认值）',
             '  civilwar | 内战           全面内战：全图随机二分给黑/白两家，初始铜钱 0',
+            '  name <格子|小兵|山> <名字>  给自己控制的格子 / 小兵 / 相接的山改名（省略第一个词 = 改选中的格子）',
+            '  shan | 山                  列出全图的山：名字、格数、贴着谁',
+            '  explore [山id]             进山探索（花铜钱，不写 id 就用选中的山）',
+            '  sacrifice [山id]           设坛祭祀（花铜钱，不写 id 就用选中的山）',
+            '  xiwen | 檄文 <一段话>      张布檄文，遍示全图（纯摆设，只进战报）',
+            '  map grid|terrain           换内置地图：纯网格 / 带山的地形图（会重开一局）',
             '  clear                     清屏'
           ].join('\n');
 
@@ -332,8 +338,81 @@
           return '全面内战开始：黑 vs 白，全图随机二分，初始铜钱 0';
         }
 
+        /* ---------------- 名字 / 山 / 檄文 ---------------- */
+
+        case 'name': case 'rename': {
+          const KEY = {
+            cell: 'cell', grid: 'cell', 格子: 'cell', 地: 'cell', 地名: 'cell',
+            soldier: 'soldier', 兵: 'soldier', 小兵: 'soldier',
+            mountain: 'mountain', mtn: 'mountain', 山: 'mountain'
+          };
+          let kind = 'cell';
+          let rest = a.slice();
+          if (rest.length && KEY[String(rest[0]).toLowerCase()]) {
+            kind = KEY[String(rest[0]).toLowerCase()];
+            rest = rest.slice(1);
+          }
+          const nm = rest.join(' ').trim();
+          if (!nm) return '用法：name <格子|小兵|山> <名字>（省略第一个词 = 改选中格子的地名）';
+          const v = app.renderer.view;
+          const target = kind === 'mountain' ? v.selectedMountain : v.selected;
+          if (target == null) return kind === 'mountain' ? '先在地图上点一座山' : '先在地图上点一个格子';
+          const res = g.rename(kind, target, nm);
+          if (!res.ok) return '改名失败：' + res.reason;
+          app.refreshPanel();
+          app.redraw();
+          return `已改名：「${res.from || '无名'}」→「${res.to}」`;
+        }
+
+        case 'shan': case 'mountains': case '山': {
+          if (!g.mountains.length) return '这张地图没有山（只有"不可占领的格子连成一片"才算山，纯网格图没有）';
+          const lines = [`全图 ${g.mountains.length} 座山：`];
+          for (const m of g.mountains) {
+            const owners = g.mountainFactions(m).map(o => g.factionName(o.fid));
+            lines.push(`  #${m.id} ${m.name || '无名'} ${m.cells.length / 2} 格` +
+              `  接壤：${owners.length ? owners.join('、') : '无'}` +
+              (g.mountainTouchesFaction(m, g.current) ? '  ← 与你相接' : ''));
+          }
+          return lines.join('\n');
+        }
+
+        case 'explore': case '进山': case '进山探索': {
+          const mid = a.length ? parseInt(a[0], 10) : app.renderer.view.selectedMountain;
+          if (mid == null || isNaN(mid)) return '先在地图上点一座山，或写 explore <山 id>（shan 可以列出来）';
+          const res = g.mountainExplore(mid);
+          if (!res.ok) return '进山失败：' + res.reason;
+          app.refreshAll();
+          app.refreshPanel();
+          return '';   // 战报会自动回显，别再重复打一遍
+        }
+
+        case 'sacrifice': case '祭祀': {
+          const mid = a.length ? parseInt(a[0], 10) : app.renderer.view.selectedMountain;
+          if (mid == null || isNaN(mid)) return '先在地图上点一座山，或写 sacrifice <山 id>';
+          const res = g.mountainSacrifice(mid);
+          if (!res.ok) return '祭祀失败：' + res.reason;
+          app.refreshAll();
+          app.refreshPanel();
+          return '';   // 战报会自动回显，别再重复打一遍
+        }
+
+        case 'xiwen': case 'edict': case '檄文': {
+          const text = a.join(' ').trim();
+          if (!text) return '用法：檄文 <一段话>（纯摆设，只进战报）';
+          const res = g.publishEdict(text);
+          if (!res.ok) return '没发出去：' + res.reason;
+          if (app.showEdict) app.showEdict(res.text);
+          return '';   // 张布檄文这条战报会自动回显到控制台，不再重复
+        }
+
+        case 'map': {
+          const tag = app.loadBuiltinMap(a[0]);
+          if (!tag) return '用法：map grid（纯网格 20×20）｜ map terrain（带山的地形图 20×20）';
+          return '';   // 换图这条战报会自动回显，不再重复
+        }
+
+        // game | game=6 ：立刻重开一局，指定初始势力数
         case 'game': {
-          // game | game=6 ：立刻重开一局，指定初始势力数
           if (!a.length) {
             app.restart();
             return '已重开一局（势力数用默认值）';
@@ -396,7 +475,7 @@
       }
       if (pend) out.push('  * = 改过但还没生效，输入 aichance apply 重开一局让它生效');
       out.push('改法：aichance <脚本> <权重> [<脚本> <权重> …]  —— 可以一次改好几个，改完不重开');
-      out.push('      aichance apply = 按现在的权重立刻重开 ／ aichance reset = 全部改回 1');
+      out.push('      aichance apply = 按现在的权重立刻重开 ／ aichance reset = 恢复出厂配比（复古版 0、至尊版 0）');
       return out.join('\n');
     }
 
@@ -510,10 +589,10 @@
       const n = g.nodes[id];
       const r = g.regionOf(id);
       const lines = [
-        `节点 #${n.id}  (${n.x},${n.y})`,
+        `节点 #${n.id}  (${n.x},${n.y})  「${n.name || '无名'}」`,
         `  归属：${g.factionName(n.owner)}${r ? '  图 ' + r.key : ''}`,
         `  建筑：${n.building === 'warehouse' ? '仓库（' + n.treasury + ' 铜钱）' : n.building === 'fortress' ? '堡垒' : '无'}`,
-        `  小兵：${n.soldier ? n.soldier + ' 级' + (n.acted ? '（已行动）' : '') : '无'}`,
+        `  小兵：${n.soldier ? n.soldier + ' 级「' + (n.soldierName || '无名') + '」' + (n.acted ? '（已行动）' : '') : '无'}`,
         `  警戒：${g.alertAt(id)}`,
         `  相邻：${g.graph.neighbors(id).map(x => '#' + x).join(' ')}`
       ];

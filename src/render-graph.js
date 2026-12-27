@@ -31,6 +31,8 @@
         hover: null,
         targets: new Map(),
         actingFaction: null,
+        selectedMountain: null,   // 异形图没有"山"，留字段只是为了两条渲染路径的接口一致
+        hoverMountain: null,
         flags: cfg.flags,
         zoom: 1
       };
@@ -378,6 +380,22 @@
             ctx.strokeStyle = 'rgba(12,14,18,0.85)';
             ctx.stroke();
           }
+        }
+      }
+
+      // 4.4) 格子名：圆够大才写，写在点的下方
+      if (R >= 7) {
+        ctx.font = `${Math.round(Math.min(20, Math.max(8, R * 0.42)))}px ${this.cfg.render.font}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const n of g.nodes) {
+          if (!n.name || !vis[n.id]) continue;
+          const p = pts[n.id];
+          const dy = this.radOf(n.id) + Math.max(7, R * 0.5);
+          ctx.fillStyle = 'rgba(0,0,0,0.55)';
+          ctx.fillText(n.name, p.x + 1, p.y + dy + 1);
+          ctx.fillStyle = n.owner === null ? 'rgba(214,223,236,0.7)' : 'rgba(255,255,255,0.92)';
+          ctx.fillText(n.name, p.x, p.y + dy);
         }
       }
 

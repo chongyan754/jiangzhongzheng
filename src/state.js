@@ -35,6 +35,58 @@
   const NEUTRAL = null;   // 无主势力 = owner 为 null
   const EMPTY_REGIONS = [];   // regionsOf 查不到时的返回值（共享，不许改）
 
+  // 八方向（山连片、山贴着的格子都按它算）
+  const D8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+  /* ---------------- 进山 / 祭祀的事件表 ----------------
+   * 只有玩家会碰这些（AI 不进山、不祭祀），所以文案写足一点，别写成干巴巴的数值。
+   * {山} 会被替换成那座山的名字。copper 是这个事件额外给的铜钱。 */
+  const EXPLORE_EVENTS = [
+    {
+      name: '不归',
+      text: '{山}的山道上起了雾。探索队进去之后就再没出来，等到第三天，只有风从谷口吹回来。',
+      copper: 0
+    },
+    {
+      name: '珍宝',
+      text: '探索队从{山}深处掘出一件稀世珍宝，连夜献于大王阶前。大王抚掌大笑，重重地点了下头，别的赏赐并没有。',
+      copper: 0
+    },
+    {
+      name: '沉船',
+      text: '探索队在{山}背阴处找到一艘搁浅的古船，舱底散着十五串铜钱，还带着海水的腥气。',
+      copper: 15
+    },
+    {
+      name: '云雾',
+      text: '探索队回话说：越往山里走云雾越重，隐约还有更大的东西盘在山腹里等着。众人不敢再往前。',
+      copper: 0
+    },
+    {
+      name: '祥瑞',
+      text: '山顶有白鹿踏云而过，探索队伏地叩首。回来都说这是祥瑞，主风调雨顺、国泰民安。',
+      copper: 0
+    }
+  ];
+
+  const SACRIFICE_EVENTS = [
+    {
+      name: '圆满',
+      text: '{山}脚下筑起三层土坛，三牲齐备。香烟直直地升上去，一丝风也没有，祭祀圆满完成。',
+      copper: 0
+    },
+    {
+      name: '金陨',
+      text: '祭祀刚毕，天色骤暗，一块黑石砸进坛前，砸出半尺深的坑。众人近前一瞧——竟是块金子铸的陨石。',
+      copper: 50
+    },
+    {
+      name: '不满',
+      text: '祭火忽然全灭了。风向倒转，祭品滚落泥里，谁也不敢出声。上天对你，似乎很不满意。',
+      copper: 0
+    }
+  ];
+
   class Game {
     /**
      * @param {Graph} graph
@@ -50,7 +102,9 @@
         soldier: 0,          // 0 = 无，1..4 级
         acted: false,        // 该节点小兵本回合是否已行动
         treasury: 0,         // 仅仓库节点有效
-        regionKey: null      // 派生：所属「图」
+        regionKey: null,     // 派生：所属「图」
+        name: null,          // 这块地叫什么（开局 / 读老存档时现起）
+        soldierName: null    // 驻在这格的小兵叫什么（名字跟着兵走）
       }));
       this.factions = [];
       this.regions = [];
@@ -67,6 +121,14 @@
       this.turnId = 0;    // 每 beginTurn +1，用来限制撤回只在"本回合内"生效
       this.onEvent = null; // 可选钩子：{ type:'arrive'|'kill'|'warehouse'|'recruit', faction, level }
       this.rng = mulberry32(20261205);
+
+      // 山：不可占领的格子按八邻连成一片 = 一座山（只有"网格 + 地形"的图才有）
+      this.mountains = [];
+      this.mountainAt = null;   // 扁平表：格子 → 山 id（-1 = 可占领格）
+      // 起名字用的独立随机源（不动主 rng，否则同一个种子的 AI 行为会跟以前对不上）
+      this._nameRng = null;
+      this._pool = null;
+      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set() };
     }
 
     get rules() { return this.cfg.rules; }
@@ -90,7 +152,17 @@
       for (const n of this.nodes) {
         n.owner = NEUTRAL; n.building = null; n.soldier = 0;
         n.acted = false; n.treasury = 0; n.regionKey = null;
+        n.soldierName = null;
       }
+
+      // 名字：每一局重新起一遍（格子 + 山）。小兵的名字等招出来那一刻再起。
+      const seedBase = opts.seed != null ? (opts.seed | 0) : (this.rng.getState ? this.rng.getState() : 20261205);
+      this._nameRng = mulberry32((seedBase ^ 0x2f6a1b3d) >>> 0);
+      this._pool = null;
+      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set() };
+      this.buildMountains();
+      for (const n of this.nodes) n.name = this._pickName('cell');
+      for (const m of this.mountains) m.name = this._pickName('mountain');
 
       // 势力表
       this.factions = [];
@@ -152,6 +224,7 @@
       for (const n of this.nodes) {
         n.owner = NEUTRAL; n.building = null; n.soldier = 0;
         n.acted = false; n.treasury = 0; n.regionKey = null;
+        n.soldierName = null;
       }
       this.factions = [
         { id: 0, name: '黑', color: '#000000', alive: true, ai: false },
@@ -203,6 +276,325 @@
         result.push(cells);
       }
       return result;
+    }
+
+    /* =========================================================
+     * 名字：格子 / 小兵 / 山
+     *
+     *   · 规则就一条：从字库（names.js）里随机抽两个字拼起来
+     *   · 同一类名字一局之内不重复（抽到重的再抽，实在抽不出来才加数字）
+     *   · 走独立的随机源，不碰主 rng —— 同一个种子的地图和 AI 行为跟老版本一样
+     * ========================================================= */
+
+    /** 字库：优先 FACTION_CHARS（8694 个汉字），没有就退回 config 里的姓名字 */
+    _namePool() {
+      if (this._pool) return this._pool;
+      let s = (typeof global.FACTION_CHARS === 'string') ? global.FACTION_CHARS : '';
+      if (!s) s = ((this.cfg && this.cfg.factionNames) || []).join('');
+      if (!s) s = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥';
+      this._pool = Array.from(s);
+      return this._pool;
+    }
+
+    /** 现起一个名字。kind:'cell' | 'soldier' | 'mountain' */
+    _pickName(kind) {
+      const pool = this._namePool();
+      if (!this._nameRng) {
+        const st = this.rng && this.rng.getState ? this.rng.getState() : 20261205;
+        this._nameRng = mulberry32((st ^ 0x2f6a1b3d) >>> 0);
+      }
+      if (!this._usedNames) this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set() };
+      const used = this._usedNames[kind] || (this._usedNames[kind] = new Set());
+      for (let t = 0; t < 400; t++) {
+        const name = pool[(this._nameRng() * pool.length) | 0] + pool[(this._nameRng() * pool.length) | 0];
+        if (!used.has(name)) { used.add(name); return name; }
+      }
+      // 兜底：字库太小 / 同名字太多，加个数字，别死循环
+      for (let i = 2; i < 99999; i++) {
+        const name = pool[i % pool.length] + pool[(i * 7 + 3) % pool.length] + i;
+        if (!used.has(name)) { used.add(name); return name; }
+      }
+      return pool[0] + pool[0];
+    }
+
+    /** 补齐所有名字：新开局不用管，老存档（当时还没存过名字）读进来时现起一份。
+     *  已经有的名字原样留着，并记进"已用"表，新起的名字不会跟它撞。 */
+    ensureNames() {
+      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set() };
+      for (const n of this.nodes) {
+        if (n.name) this._usedNames.cell.add(n.name);
+        if (n.soldier && n.soldierName) this._usedNames.soldier.add(n.soldierName);
+      }
+      for (const m of this.mountains) if (m.name) this._usedNames.mountain.add(m.name);
+      for (const n of this.nodes) if (!n.name) n.name = this._pickName('cell');
+      for (const m of this.mountains) if (!m.name) m.name = this._pickName('mountain');
+      this._fixSoldierNames();
+      return this;
+    }
+
+    /** 小兵名跟着兵走：有兵没名 → 现起；没兵却还留着名 → 清掉。
+     *  撤回、读老档、兵被打死之后都靠它对齐。 */
+    _fixSoldierNames() {
+      for (const n of this.nodes) {
+        if (!n.soldier) { if (n.soldierName) n.soldierName = null; continue; }
+        if (!n.soldierName) n.soldierName = this._pickName('soldier');
+      }
+    }
+
+    /* =========================================================
+     * 山：不可占领的格子，与其八邻里的同类格子连成一片 = 一座山
+     *
+     *   · 只有"网格 + 地形"的地图才有山（异形图 / 纯网格没有不可占领格）
+     *   · 编号按行优先扫描顺序来，同一张图重建出来永远是同一套 id
+     *     —— 存档只存"名字数组"，读档时靠这个顺序对回去
+     *   · 山不可占领、不可驻军，只能贴在山的势力去探索 / 祭祀
+     * ========================================================= */
+    buildMountains() {
+      const G = this.graph;
+      this.mountains = [];
+      this.mountainAt = null;
+      if (!G || G.meta.type !== 'grid' || !G.cells) return this.mountains;
+
+      const w = G.meta.width, h = G.meta.height, cells = G.cells;
+      const at = new Int32Array(w * h).fill(-1);
+      const isMtn = (x, y) => x >= 0 && y >= 0 && x < w && y < h && cells[y * w + x] < 0;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (!isMtn(x, y) || at[y * w + x] >= 0) continue;
+          const id = this.mountains.length;
+          const list = [];
+          const stack = [x, y];
+          at[y * w + x] = id;
+          while (stack.length) {
+            const cy = stack.pop(), cx = stack.pop();
+            list.push(cx, cy);
+            for (let d = 0; d < 8; d++) {
+              const nx = cx + D8[d][0], ny = cy + D8[d][1];
+              if (!isMtn(nx, ny) || at[ny * w + nx] >= 0) continue;
+              at[ny * w + nx] = id;
+              stack.push(nx, ny);
+            }
+          }
+          this.mountains.push({ id, cells: list, name: null, nbrs: null, cx: 0, cy: 0 });
+        }
+      }
+
+      // 重心（画名字用）
+      for (const m of this.mountains) {
+        let sx = 0, sy = 0;
+        const cnt = m.cells.length / 2;
+        for (let i = 0; i < m.cells.length; i += 2) { sx += m.cells[i]; sy += m.cells[i + 1]; }
+        m.cx = sx / cnt + 0.5;
+        m.cy = sy / cnt + 0.5;
+      }
+
+      this.mountainAt = at;
+      return this.mountains;
+    }
+
+    /** 这座山贴着的可占领格（八邻），第一次算完缓存在山身上 */
+    mountainNeighbors(m) {
+      if (!m) return [];
+      if (m.nbrs) return m.nbrs;
+      const G = this.graph;
+      const out = [];
+      if (!G || !G.cells) { m.nbrs = out; return out; }
+      const w = G.meta.width, h = G.meta.height, cells = G.cells;
+      const seen = new Set();
+      for (let i = 0; i < m.cells.length; i += 2) {
+        const x = m.cells[i], y = m.cells[i + 1];
+        for (let d = 0; d < 8; d++) {
+          const nx = x + D8[d][0], ny = y + D8[d][1];
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const id = cells[ny * w + nx];
+          if (id < 0 || seen.has(id)) continue;
+          seen.add(id);
+          out.push(id);
+        }
+      }
+      m.nbrs = out;
+      return out;
+    }
+
+    /** 坐标 → 山（不在山里就返回 null） */
+    mountainOf(x, y) {
+      if (!this.mountainAt) return null;
+      const w = this.graph.meta.width, h = this.graph.meta.height;
+      if (x < 0 || y < 0 || x >= w || y >= h) return null;
+      const id = this.mountainAt[y * w + x];
+      return id >= 0 ? (this.mountains[id] || null) : null;
+    }
+
+    /** 这座山贴着哪几家势力 → [{ fid, cells }] */
+    mountainFactions(m) {
+      const counts = new Map();
+      for (const id of this.mountainNeighbors(m)) {
+        const o = this.nodes[id].owner;
+        if (o === NEUTRAL) continue;
+        counts.set(o, (counts.get(o) || 0) + 1);
+      }
+      return Array.from(counts, pair => ({ fid: pair[0], cells: pair[1] }));
+    }
+
+    /** 这家势力的领土是否与这座山直接相接 */
+    mountainTouchesFaction(m, fid) {
+      if (!m || fid === NEUTRAL) return false;
+      for (const id of this.mountainNeighbors(m)) if (this.nodes[id].owner === fid) return true;
+      return false;
+    }
+
+    /* =========================================================
+     * 铜钱：进山探索 / 祭祀这些事按"整家势力"记账
+     * ========================================================= */
+    copperOfFaction(fid) {
+      let sum = 0;
+      for (const r of this.regionsOf(fid)) if (r.warehouse) sum += r.warehouse.treasury;
+      return sum;
+    }
+
+    /** 从这家势力的仓库里扣钱：钱最多的仓先扣。扣不起就一分不动。 */
+    payFaction(fid, cost) {
+      cost = Math.max(0, cost | 0);
+      const regions = this.regionsOf(fid).filter(r => r.warehouse);
+      let have = 0;
+      for (const r of regions) have += r.warehouse.treasury;
+      if (have < cost) return { ok: false, reason: `铜钱不足（需 ${cost}，只有 ${have}）` };
+      regions.sort((a, b) => b.warehouse.treasury - a.warehouse.treasury);
+      let left = cost;
+      for (const r of regions) {
+        if (left <= 0) break;
+        const take = Math.min(left, r.warehouse.treasury);
+        r.warehouse.treasury -= take;
+        left -= take;
+        this._syncCopper(r);
+      }
+      return { ok: true, paid: cost, left: have - cost };
+    }
+
+    /** 给这家势力进钱：进钱最多的那个仓库 */
+    gainFaction(fid, amount) {
+      amount = Math.max(0, amount | 0);
+      if (!amount) return 0;
+      const regions = this.regionsOf(fid).filter(r => r.warehouse);
+      if (!regions.length) return 0;
+      regions.sort((a, b) => b.warehouse.treasury - a.warehouse.treasury);
+      regions[0].warehouse.treasury += amount;
+      this._syncCopper(regions[0]);
+      return amount;
+    }
+
+    /** 玩家能不能对这座山动手：得是"你自己"（不是 AI 托管）且领土直接贴着山 */
+    canUseMountain(m, fid) {
+      fid = fid == null ? this.current : fid;
+      const f = this.factions[fid];
+      if (!m) return { ok: false, reason: '这里没有山' };
+      if (!f) return { ok: false, reason: '没有这个势力' };
+      if (f.ai) return { ok: false, reason: '进山、祭祀只有你自己能下令（AI 不兴这套）' };
+      if (!this.mountainTouchesFaction(m, fid)) return { ok: false, reason: '你的势力没有与这座山直接相接' };
+      return { ok: true };
+    }
+
+    /** 进山探索：先扣铜钱，再随机抽一件事（五件里一件，四件白跑一趟） */
+    mountainExplore(mountainId, fid) {
+      fid = fid == null ? this.current : fid;
+      const m = this.mountains[mountainId];
+      const chk = this.canUseMountain(m, fid);
+      if (!chk.ok) return chk;
+      const cost = this.rules.exploreCost;
+      const pay = this.payFaction(fid, cost);
+      if (!pay.ok) return pay;
+
+      const ev = EXPLORE_EVENTS[Math.floor(this.rng() * EXPLORE_EVENTS.length)] || EXPLORE_EVENTS[0];
+      const mname = m.name || '无名之山';
+      const say = ev.text.replace(/\{山\}/g, mname);
+      const gain = ev.copper ? this.gainFaction(fid, ev.copper) : 0;
+      this.log(`【${this.factionName(fid)}】遣人进「${mname}」探索（-${cost} 铜钱）。${say}` +
+        (gain ? `（+${gain} 铜钱）` : ''), 'lore',
+        { kind: 'explore', faction: fid, mountain: m.id, cost, event: ev.name, copper: gain });
+      return { ok: true, cost, gain, event: ev, text: say };
+    }
+
+    /** 祭祀：先扣一大笔铜钱，再随机抽一件事（三件里一件，多半是白烧） */
+    mountainSacrifice(mountainId, fid) {
+      fid = fid == null ? this.current : fid;
+      const m = this.mountains[mountainId];
+      const chk = this.canUseMountain(m, fid);
+      if (!chk.ok) return chk;
+      const cost = this.rules.sacrificeCost;
+      const pay = this.payFaction(fid, cost);
+      if (!pay.ok) return pay;
+
+      const ev = SACRIFICE_EVENTS[Math.floor(this.rng() * SACRIFICE_EVENTS.length)] || SACRIFICE_EVENTS[0];
+      const mname = m.name || '无名之山';
+      const say = ev.text.replace(/\{山\}/g, mname);
+      const gain = ev.copper ? this.gainFaction(fid, ev.copper) : 0;
+      this.log(`【${this.factionName(fid)}】在「${mname}」设坛祭祀（-${cost} 铜钱）。${say}` +
+        (gain ? `（+${gain} 铜钱）` : ''), 'lore',
+        { kind: 'sacrifice', faction: fid, mountain: m.id, cost, event: ev.name, copper: gain });
+      return { ok: true, cost, gain, event: ev, text: say };
+    }
+
+    /* =========================================================
+     * 改名 / 檄文（都只有玩家用得上，AI 不参与）
+     * ========================================================= */
+
+    /** 改名。kind：'cell'（格子）| 'soldier'（小兵）| 'mountain'（山）
+     *  target：格子/小兵传节点 id，山传山 id。
+     *  只能改自己的：自己的格子、自己控制的小兵、与自己相接的山。 */
+    rename(kind, target, name, fid) {
+      fid = fid == null ? this.current : fid;
+      const f = this.factions[fid];
+      if (!f) return { ok: false, reason: '没有这个势力' };
+      if (f.ai) return { ok: false, reason: '改名只有你自己能改（AI 不识字）' };
+      const raw = String(name == null ? '' : name).trim().replace(/\s+/g, ' ');
+      if (!raw) return { ok: false, reason: '名字不能是空的' };
+      if (raw.length > 12) return { ok: false, reason: '太长了（最多 12 个字）' };
+
+      if (kind === 'mountain') {
+        const m = this.mountains[target];
+        if (!m) return { ok: false, reason: '没有这座山' };
+        if (!this.mountainTouchesFaction(m, fid)) return { ok: false, reason: '这座山没有与你的领土相接' };
+        const old = m.name;
+        m.name = raw;
+        this.log(`【${f.name}】把一座山改名：「${old || '无名'}」→「${raw}」`, 'sys',
+          { kind: 'rename', faction: fid, mountain: m.id, from: old, to: raw });
+        return { ok: true, from: old, to: raw };
+      }
+
+      const n = this.nodes[target];
+      if (!n) return { ok: false, reason: '没有这个格子' };
+      if (n.owner !== fid) return { ok: false, reason: '这块地不是你的' };
+
+      if (kind === 'soldier') {
+        if (!n.soldier) return { ok: false, reason: '这格没有小兵' };
+        const old = n.soldierName;
+        n.soldierName = raw;
+        this.log(`【${f.name}】在 (${n.x},${n.y}) 给麾下小兵赐名：「${old || '无名'}」→「${raw}」`, 'sys',
+          { kind: 'rename', faction: fid, node: n.id, x: n.x, y: n.y, from: old, to: raw });
+        return { ok: true, from: old, to: raw };
+      }
+
+      const old = n.name;
+      n.name = raw;
+      this.log(`【${f.name}】把 (${n.x},${n.y}) 改名：「${old || '无名'}」→「${raw}」`, 'sys',
+        { kind: 'rename', faction: fid, node: n.id, x: n.x, y: n.y, from: old, to: raw });
+      return { ok: true, from: old, to: raw };
+    }
+
+    /** 张布檄文：写什么都行，向全图公示，纯摆设（不改任何数值），进日志 */
+    publishEdict(text, fid) {
+      fid = fid == null ? this.current : fid;
+      const f = this.factions[fid];
+      if (!f) return { ok: false, reason: '没有这个势力' };
+      if (f.ai) return { ok: false, reason: '檄文只有你自己能写（AI 不识字）' };
+      const raw = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+      if (!raw) return { ok: false, reason: '檄文不能是空的' };
+      const body = raw.length > 200 ? raw.slice(0, 200) + '…' : raw;
+      // 注意：data 里别用 text 这个键 —— log() 会把 data 的字段盖到日志条目上，text 会被顶掉
+      this.log(`【${f.name}】张布檄文，遍示全图：「${body}」`, 'lore',
+        { kind: 'edict', faction: fid, edict: body });
+      return { ok: true, text: body };
     }
 
     /* =========================================================
@@ -263,6 +655,7 @@
           if (n.soldier) {
             const lv = n.soldier;
             n.soldier = 0;
+            n.soldierName = null;
             n.acted = false;
             this.graves.push({ id, faction: r.faction, round: this.round });
             this.log(`【${fname}】残存据点 (${n.x},${n.y}) 的 ${lv} 级小兵撤走（只剩 1 格，不许驻军）`, 'warn');
@@ -305,6 +698,7 @@
               const victim = pick(this.rng, occupied);
               const lv = this.nodes[victim].soldier;
               this.nodes[victim].soldier = 0;
+              this.nodes[victim].soldierName = null;
               this.nodes[victim].acted = false;
               this.graves.push({ id: victim, faction: r.faction, round: this.round });
               this.log(`【${fname}】挤不出空位建仓：撤走 (${this.nodes[victim].x},${this.nodes[victim].y}) 的 ${lv} 级小兵`, 'warn');
@@ -370,6 +764,7 @@
         });
       }
       if (prev) this._reportRegionChanges(prev, regions);
+      this._fixSoldierNames();     // 撤回 / 断图撤兵之后，把"小兵名"跟兵对齐
       this._consistent = true;
       return regions;
     }
@@ -582,8 +977,13 @@
           building: this.nodes.map(x => B[x.building] || 0),
           soldier: this.nodes.map(x => x.soldier),
           acted: this.nodes.map(x => (x.acted ? 1 : 0)),
-          treasury: this.nodes.map(x => x.treasury)
+          treasury: this.nodes.map(x => x.treasury),
+          // 名字：格子名 + 驻军的小兵名。老存档没有这两个字段，读档时现起
+          names: this.nodes.map(x => x.name || ''),
+          soldierNames: this.nodes.map(x => x.soldierName || '')
         },
+        // 山名：按山 id（行优先扫描顺序）排；同一张图重建出来顺序永远一样
+        mountains: this.mountains.map(m => m.name || ''),
         graves: this.graves.map(g => ({ id: g.id, faction: g.faction, round: g.round })),
         // 折线图数据：每回合各势力格数 / 兵力折算
         stats: this.stats.map(s => ({ round: s.round, cells: s.cells.slice(), power: s.power.slice() })),
@@ -619,6 +1019,26 @@
         nd.treasury = Math.max(0, (N.treasury && N.treasury[i]) | 0);
         nd.regionKey = null;
       }
+
+      // 名字：存档里有就用存档的；老存档（没有 names / soldierNames）留空，下面现起
+      const nm = N.names || [];
+      const snm = N.soldierNames || [];
+      for (let i = 0; i < n; i++) {
+        const nd = this.nodes[i];
+        nd.name = (typeof nm[i] === 'string' && nm[i]) ? nm[i] : null;
+        nd.soldierName = (typeof snm[i] === 'string' && snm[i]) ? snm[i] : null;
+      }
+      // 山：先按地形重建（编号顺序固定），再把存档里的山名按 id 对回来
+      this.buildMountains();
+      const mn = data.mountains || [];
+      this.mountains.forEach((m, i) => {
+        const s = mn[i];
+        m.name = (typeof s === 'string' && s) ? s : null;
+      });
+      // 起名字用的随机源跟存档里的 rng 状态挂上，名字才可复现；缺的都现起一份
+      this._nameRng = mulberry32(((data.rngState | 0) ^ 0x2f6a1b3d) >>> 0);
+      this._pool = null;
+      this.ensureNames();
 
       this.factions = (data.factions || []).map((f, i) => ({
         id: i,
@@ -771,6 +1191,7 @@
               spots.push(id);
               this.graves.push({ id, faction: fid, round: this.round });   // 留个十字架，下回合自动消失
               this.nodes[id].soldier = 0;
+              this.nodes[id].soldierName = null;
               this.nodes[id].acted = false;
               killed++;
             }
@@ -989,6 +1410,7 @@
       const s = this.nodes[from], t = this.nodes[to];
       this.pushHistory(s.owner);
       const lvl = s.soldier;
+      const sName = s.soldierName;
       const fromName = this.factionName(s.owner);
       const toName = t.owner === NEUTRAL ? '无主' : this.factionName(t.owner);
       const victim = t.owner;
@@ -1000,7 +1422,8 @@
         });
       } else {
         // 跨出图界的进攻/占领：一条主记录，细节（拆仓、破垒、击杀）另记
-        this.log(`${fromName} 进攻 ${toName} 的 (${t.x},${t.y})：${lvl} 级兵破警戒 ${chk.alert}`, 'war', {
+        this.log(`${fromName} 进攻 ${toName} 的 (${t.x},${t.y})${t.name ? '「' + t.name + '」' : ''}：` +
+          `${lvl} 级兵「${sName || '无名'}」破警戒 ${chk.alert}`, 'war', {
           kind: 'attack', node: to, x: t.x, y: t.y, fromNode: from, by: s.owner,
           against: victim, level: lvl, alert: chk.alert, took: !t.soldier
         });
@@ -1021,18 +1444,22 @@
         }
         if (t.soldier) {
           killedLevel = t.soldier;
-          this.log(`${fromName} 击杀了 ${toName} 的 ${killedLevel} 级小兵（${t.x},${t.y}）`, 'war', {
-            kind: 'kill', node: to, x: t.x, y: t.y, by: s.owner, against: victim, level: killedLevel
+          this.log(`${fromName} 击杀了 ${toName} 的 ${killedLevel} 级小兵「${t.soldierName || '无名'}」（${t.x},${t.y}）`, 'war', {
+            kind: 'kill', node: to, x: t.x, y: t.y, by: s.owner, against: victim, level: killedLevel,
+            soldierName: t.soldierName
           });
           t.soldier = 0;
+          t.soldierName = null;
         }
       }
 
       t.owner = s.owner;
       t.soldier = lvl;
+      t.soldierName = sName;      // 名字跟着兵走
       // 图内调遣不消耗行动（可以反复挪），跨图进攻才消耗这一回合的行动
       t.acted = chk.kind === 'move' ? false : true;
       s.soldier = 0;
+      s.soldierName = null;
       s.acted = false;
 
       if (this.onEvent) {
@@ -1077,10 +1504,12 @@
       r.warehouse.treasury -= chk.cost;
       const n = this.nodes[nodeId];
       n.soldier = level;
+      n.soldierName = this._pickName('soldier');
       n.acted = !this.rules.newUnitsCanAct;
       if (this.onEvent) this.onEvent({ type: 'recruit', faction: n.owner, level });
-      this.log(`${this.factionName(n.owner)} 在 (${n.x},${n.y}) 招募 ${level} 级小兵（-${chk.cost}）`, 'info', {
-        kind: 'recruit', node: nodeId, x: n.x, y: n.y, faction: n.owner, level, cost: chk.cost
+      this.log(`${this.factionName(n.owner)} 在 (${n.x},${n.y})「${n.name || '无名之地'}」招募 ${level} 级小兵「${n.soldierName}」（-${chk.cost}）`, 'info', {
+        kind: 'recruit', node: nodeId, x: n.x, y: n.y, faction: n.owner, level, cost: chk.cost,
+        soldierName: n.soldierName
       });
       // 招募不改变领土形状（能招募的格本来就没有建筑、且所在图 >= 2 格），只需对齐铜钱
       if (this.rules.safeSkips) {
