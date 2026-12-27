@@ -151,7 +151,8 @@
             '  sacrifice [山id]           设坛祭祀（花铜钱，不写 id 就用选中的山）',
             '  xiwen | 檄文 <一段话>      张布檄文，遍示全图（纯摆设，只进战报）',
             '  map grid|terrain           换内置地图：纯网格 / 带山的地形图（会重开一局）',
-            '  names [默认|全显|全隐]     地图上的名字怎么显示（= 右侧「名称」按钮，不写参数就循环切换）',
+            '  names [默认|全显|全隐]     地图上的名字怎么显示（不写参数就循环切换）',
+            '  pin | 钉                 把选中的那一格地名钉住 / 松开（= 右侧「钉住此格地名」）',
             '  clear                     清屏'
           ].join('\n');
 
@@ -422,7 +423,15 @@
             off: '全隐：地图上一个字都不写（地名去右侧面板看）'
           };
           app.refreshPanel();
-          return `名字显示：${LABEL[mode]}  （names 不加参数可以三档循环）`;
+          return `名字显示：${LABEL[mode]}  （names 不加参数可以三档循环；` +
+            `只钉住某一格的地名用 pin）`;
+        }
+
+        // pin：把选中的那一格地名钉住 / 松开（= 右侧「钉住此格地名」按钮）
+        case 'pin': case '钉住': case '钉': {
+          const on = app.togglePin && app.togglePin();
+          if (on == null) return '';
+          return '';
         }
 
         // game | game=6 ：立刻重开一局，指定初始势力数

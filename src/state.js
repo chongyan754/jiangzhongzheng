@@ -89,6 +89,108 @@
     }
   ];
 
+  /* ---------------- 外交（纯摆设）：劝降 / 羞辱 ----------------
+   * 只有玩家用得着，AI 一律硬气：不管写什么，都会拒绝，还要骂回来。
+   * {敌} = 对方势力名，{首领} = 对方首领名，{我} = 自己势力名。 */
+  const DIPLO_DEFAULT = {
+    persuade: '将军据一处孤仓，四面皆敌，守得了一时，守不了一世。何不弃暗投明，共图大业？',
+    humiliate: '汝等鼠辈，也配占这一方水土？速速开门来降，尚可留个全尸。'
+  };
+
+  const DIPLO_REFUSE = {
+    persuade: [
+      '{敌}的{首领}把劝降书就着灯火看完，抬手扔进火盆：「你我之间，只有刀说话。' +
+        '回去告诉{我}——下次见面，我请他看自己的头挂在城门上。」',
+      '{首领}笑了很久。笑完，他叫人取来纸笔，回信上只写了六个字：「明日午时，城下。」',
+      '{首领}没有回信。他叫厨子把使者留下，汤盛在漆盘里，托人原样送回{我}的营帐，' +
+        '盘底压着那张劝降书，一个字没改。',
+      '{首领}当着满营将士把劝降书一条一条念出来，念一句，底下笑一声。念完他把纸点上火：' +
+        '「{我}的脑子，怕是让山里的雾给泡烂了。」',
+      '{首领}让人在城头挂起一面白旗。使者驰回营报喜，半路上才看清——白旗上绣着{我}的名字，' +
+        '旗杆底下挂着一排人头。'
+    ],
+    humiliate: [
+      '{首领}听罢，把杯中酒泼在地上：「{我}这号人物，也配在我檐下骂街？回去说一声，' +
+        '他家的祖坟我看过了，风水不错，正缺个伴。」',
+      '骂声未落，城头一排弓手就抬了手。{首领}在垛口后面慢条斯理地喊：「再骂大声点，' +
+        '我好听清是哪个村的口音。」',
+      '{首领}没生气。他叫人取来一面铜镜，举到使者面前：「看看你们家{我}那张脸——' +
+        '骂人的时候，比挨骂的还难看。」',
+      '使者骂完，{首领}亲自击掌三声：「好！骂得痛快！赏他一瓢马尿润润嗓子，再让他原话带回去。」',
+      '{首领}听完只问了一句：「{我}家里还剩几口人？」使者不敢答。{首领}摆摆手：' +
+        '「那就都留着吧，将来好有个人替他收尸。」'
+    ]
+  };
+
+  /* ---------------- 灭国：敌首的两种下场 ----------------
+   * 50% 死于乱军（只念一段，没有选项）；50% 被俘（三条路：招降 / 处决 / 收入后宫）。
+   * {敌} = 敌势力名，{首领} = 敌首领名，{我} = 我方势力名，{首领我} = 我方首领名。 */
+  const FATE_KILLED = [
+    '城破时{首领}还在仓库里清点最后一批铜钱。乱军涌进来，一刀砍在他后颈上，人就倒在钱堆里。' +
+      '{敌}的旗从城头落下来，盖住他的脸，风一吹，露出半只没闭上的眼睛。',
+    '{首领}是在巷战里没的。他带着最后三名亲兵堵在仓库门口，被人从背后捅穿。' +
+      '清点战场时谁也没认出他——直到有人翻出他腰上那枚{敌}的印。',
+    '{首领}见大势已去，把{敌}的旗亲手烧了，然后一个人走进火里。火烧了半夜，' +
+      '第二天从灰里扒出来的东西，认不出是人是甲。'
+  ];
+
+  const FATE_CAPTURED_INTRO =
+    '{首领}没有跑。他坐在仓库的门槛上，把剑横在膝上，等你的兵进来。' +
+    '刀架到脖子上时，他抬头看了你一眼，把剑推到地上：「成王败寇，不劳你们动手。」';
+
+  /** 三条路：玩家说的话（可改）+ 敌首的反应 */
+  const FATE_CHOICES = {
+    recruit: {
+      label: '招降',
+      declare: '朕念你也算一方之主，跪下来，往事一笔勾销，仍用你做个前部先锋。',
+      react: [
+        '{首领}伏在地上，肩膀抖了很久。抬起头时，眼里已经没有火：「{我}不杀我，我就替{我}去杀别人。' +
+          '只有一件事——{敌}的旗，能不能别烧？」',
+        '{首领}磕了三个头，额上见血。起身时他说：「臣这条命是{我}赏的。{敌}的旧部，臣去替{我}收。」' +
+          '说完自己解了甲，跟着兵走了，一次头也没回。'
+      ]
+    },
+    execute: {
+      label: '处决',
+      declare: '拖下去，斩。',
+      react: [
+        '{首领}被按在阶下，脖子抵着刀。他没有求饶，只盯着{我}的靴子看了很久，最后说：' +
+          '「动手吧，别让我跪着死。」刀落。风把{敌}的旗吹到你脚边。',
+        '{首领}自己把头发拢到一边，露出脖子：「我这一生，只求死得体面一点。」' +
+          '刀很快。收尸的人说，他脸上是笑的。'
+      ]
+    },
+    harem: {
+      label: '收入后宫',
+      declare: '这么杀了可惜。摘了冠，带进去。',
+      react: [
+        '满座哗然。{首领}自己把冠摘了，头发散下来，抬眼看{我}，忽然笑了一下：「大王原来要的不是我的城。」' +
+          '他被褫去衣冠，改妆入内，{敌}的国书从此只写一个臣字。',
+        '阶下静得能听见香灰落地。{首领}没有挣扎，只把腰间{敌}的旧印解下来放在地上，' +
+          '轻声说：「这个，替我埋了。」然后跟着内侍走了进去。'
+      ]
+    }
+  };
+
+  /** 玩家被俘时：敌方首领随机挑一条，并说一句 */
+  const FATE_ENEMY_CHOICE = {
+    recruit: {
+      label: '招降',
+      say: '{首领}把刀往地上一插，居高临下看你：「跪吧。跪下来，我不杀你，还让你替我看城门。」',
+      default: '你若要我这双膝，拿去便是。只是这座城，我不会替你去守。'
+    },
+    execute: {
+      label: '处决',
+      say: '{首领}没多看你一眼，只对身边人说：「留个全的，挂高点，让后面的人看清楚。」',
+      default: '给把刀，我自己来。'
+    },
+    harem: {
+      label: '收入后宫',
+      say: '{首领}走过来，用刀鞘抬起你的下巴看了半晌：「长得还算齐整，这么杀了，可惜。」',
+      default: '……'
+    }
+  };
+
   class Game {
     /**
      * @param {Graph} graph
@@ -161,7 +263,7 @@
       const seedBase = opts.seed != null ? (opts.seed | 0) : (this.rng.getState ? this.rng.getState() : 20261205);
       this._nameRng = mulberry32((seedBase ^ 0x2f6a1b3d) >>> 0);
       this._pool = null;
-      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set() };
+      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set(), leader: new Set() };
       this.buildMountains();
       for (const n of this.nodes) n.name = this._pickName('cell');
       for (const m of this.mountains) m.name = this._pickName('mountain');
@@ -185,6 +287,9 @@
           ai: aiCfg.enabled !== false && !humans.has(i)
         });
       }
+
+      // 首领名：开局就现起一份（外交、灭国弹窗要用；也保证存档前后字段一致）
+      for (const f of this.factions) f.leader = this._pickName('leader');
 
       // 随机撒若干组"相邻 N 格"——地图挤不下时能撒多少撒多少
       const pairs = this._placeStartingPairs(total, R.startNodesPerFaction);
@@ -322,12 +427,17 @@
     /** 补齐所有名字：新开局不用管，老存档（当时还没存过名字）读进来时现起一份。
      *  已经有的名字原样留着，并记进"已用"表，新起的名字不会跟它撞。 */
     ensureNames() {
-      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set() };
+      this._usedNames = { cell: new Set(), soldier: new Set(), mountain: new Set(), leader: new Set() };
       for (const n of this.nodes) {
         if (n.name) this._usedNames.cell.add(n.name);
         if (n.soldier && n.soldierName) this._usedNames.soldier.add(n.soldierName);
       }
       for (const m of this.mountains) if (m.name) this._usedNames.mountain.add(m.name);
+      // 首领名：老存档里没有这一项，读进来时现起一个（外交 / 灭国弹窗要用）
+      for (const f of this.factions) {
+        if (f.leader) this._usedNames.leader.add(f.leader);
+      }
+      for (const f of this.factions) if (f && !f.leader) f.leader = this._pickName('leader');
       for (const n of this.nodes) if (!n.name) n.name = this._pickName('cell');
       for (const m of this.mountains) if (!m.name) m.name = this._pickName('mountain');
       this._fixSoldierNames();
@@ -603,14 +713,141 @@
         .map(l => l.replace(/[ \t\u3000]+/g, ' ').trim())
         .filter(Boolean);
       if (!lines.length) return { ok: false, reason: '檄文不能是空的' };
-      let body = lines.join('\n');
-      if (body.length > 200) body = body.slice(0, 200) + '…';
+      const body = lines.join('\n');   // 不设字数上限：这是一套连服务器都没有的单机，随你写
       // 战报只有一行，把换行压成「／」；弹窗和横幅里照样按原样分行走
       const flat = body.replace(/\n/g, ' ／ ');
       // 注意：data 里别用 text 这个键 —— log() 会把 data 的字段盖到日志条目上，text 会被顶掉
       this.log(`【${f.name}】张布檄文，遍示全图：「${flat}」`, 'lore',
         { kind: 'edict', faction: fid, edict: body });
       return { ok: true, text: body, lines: lines.length };
+    }
+
+    /* =========================================================
+     * 外交（纯摆设）：劝降 / 羞辱
+     *   · 只走仓库：点敌方的仓库格子才谈得上"遣使"
+     *   · 文案玩家自定义，AI 一律拒绝并骂回来 —— 一个字的数值都不改
+     * ========================================================= */
+
+    /** 首领名：第一次用到时现起一个，之后固定（存档里也带着） */
+    leaderName(fid) {
+      const f = this.factions[fid];
+      if (!f) return '无名之首';
+      if (!f.leader) f.leader = this._pickName('leader');
+      return f.leader;
+    }
+
+    diplomacy(kind, nodeId, text, fid) {
+      fid = fid == null ? this.current : fid;
+      const me = this.factions[fid];
+      if (!me) return { ok: false, reason: '没有这个势力' };
+      if (me.ai) return { ok: false, reason: '只有你自己能遣使（AI 不办外交）' };
+      const n = this.nodes[nodeId];
+      if (!n) return { ok: false, reason: '没有这个格子' };
+      const tgt = n.owner;
+      if (tgt == null) return { ok: false, reason: '这块地没有主人，骂给谁听' };
+      if (tgt === fid) return { ok: false, reason: '对着自己的仓库骂街，成何体统' };
+      if (n.building !== 'warehouse') return { ok: false, reason: '外交只走仓库：点敌方的仓库格子再遣使' };
+
+      const k = kind === 'humiliate' ? 'humiliate' : 'persuade';
+      const say = String(text == null ? '' : text).replace(/\s+/g, ' ').trim() || DIPLO_DEFAULT[k];
+      const reply = pick(this.rng, DIPLO_REFUSE[k])
+        .replace(/\{敌\}/g, this.factionName(tgt))
+        .replace(/\{首领\}/g, this.leaderName(tgt))
+        .replace(/\{我\}/g, me.name);
+
+      const head = k === 'humiliate' ? '遣使羞辱' : '遣使劝降';
+      this.log(`【${me.name}】${head}「${this.factionName(tgt)}」（${n.x},${n.y}）：${say} ／ ${reply}`, 'lore',
+        { kind: 'diplomacy', mode: k, faction: fid, target: tgt, node: n.id, diplomacyText: say, reply });
+      return {
+        ok: true, kind: k, by: fid, text: say, reply,
+        target: { id: tgt, name: this.factionName(tgt), leader: this.leaderName(tgt) },
+        me: { id: fid, name: me.name, leader: this.leaderName(fid) }
+      };
+    }
+
+    /** 外交的默认文案（玩家点开弹窗时预填的那段） */
+    diplomacyDefault(kind) {
+      return DIPLO_DEFAULT[kind === 'humiliate' ? 'humiliate' : 'persuade'];
+    }
+
+    /* =========================================================
+     * 灭国：势力被吃掉之后的结算
+     *   50% 敌首死于乱军（只念一段）
+     *   50% 敌首被俘（招降 / 处决 / 收入后宫，各有一句话 + 一段反应）
+     * 玩家自己被打掉时走同一套，只是角色对调
+     * ========================================================= */
+
+    /** 掷一次：谁死了、谁被俘，文案一并给全（不改任何数值，纯叙事） */
+    fateStart(victimId, byId) {
+      const v = this.factions[victimId];
+      if (!v) return { ok: false, reason: '没有这个势力' };
+      const by = this.factions[byId == null ? this.current : byId];
+      const captured = this.rng() < 0.5;
+      const fill = (s) => String(s)
+        .replace(/\{敌\}/g, v.name)
+        .replace(/\{首领\}/g, this.leaderName(victimId))
+        .replace(/\{我\}/g, by ? by.name : '你')
+        .replace(/\{首领我\}/g, by ? this.leaderName(by.id) : '你');
+      if (!captured) {
+        return {
+          ok: true, mode: 'killed', victim: { id: victimId, name: v.name, leader: this.leaderName(victimId) },
+          by: by ? { id: by.id, name: by.name } : null,
+          text: fill(pick(this.rng, FATE_KILLED))
+        };
+      }
+      return {
+        ok: true, mode: 'captured', victim: { id: victimId, name: v.name, leader: this.leaderName(victimId) },
+        by: by ? { id: by.id, name: by.name } : null,
+        text: fill(FATE_CAPTURED_INTRO),
+        choices: ['recruit', 'execute', 'harem'].map(k => ({
+          key: k, label: FATE_CHOICES[k].label, declare: fill(FATE_CHOICES[k].declare)
+        }))
+      };
+    }
+
+    /** 玩家选了某一条：给出敌首的反应（并且记一笔战报） */
+    fateDecide(choice, victimId, byId, declare) {
+      const v = this.factions[victimId];
+      const by = this.factions[byId == null ? this.current : byId];
+      const c = FATE_CHOICES[choice];
+      if (!v || !c) return { ok: false, reason: '没有这条路' };
+      const fill = (s) => String(s)
+        .replace(/\{敌\}/g, v.name)
+        .replace(/\{首领\}/g, this.leaderName(victimId))
+        .replace(/\{我\}/g, by ? by.name : '你')
+        .replace(/\{首领我\}/g, by ? this.leaderName(by.id) : '你');
+      const say = String(declare == null ? '' : declare).replace(/\s+/g, ' ').trim() || fill(c.declare);
+      const react = fill(pick(this.rng, c.react));
+      this.log(`【${by ? by.name : '你'}】破${v.name}，擒其首领${this.leaderName(victimId)}，择「${c.label}」。` +
+        `曰：${say} ／ ${react}`, 'lore',
+        { kind: 'fate', role: 'captor', choice, victim: victimId, by: by ? by.id : null, fateText: say, reply: react });
+      return { ok: true, choice, label: c.label, text: say, reply: react };
+    }
+
+    /** 玩家被打掉、而且是被俘：敌方随机挑一条，配一句敌首的原话 + 你可以接的一句 */
+    fateEnemyDecide(victimId, byId) {
+      const v = this.factions[victimId];
+      const by = this.factions[byId];
+      const keys = ['recruit', 'execute', 'harem'];
+      const key = pick(this.rng, keys);
+      const c = FATE_ENEMY_CHOICE[key];
+      if (!v || !by) return { ok: false, reason: '没有这条线' };
+      const line = c.say.replace(/\{首领\}/g, this.leaderName(byId)).replace(/\{我\}/g, v.name);
+      this.log(`【${by.name}】破{我}，生擒${this.leaderName(victimId)}，择「${c.label}」。${line}`, 'lore',
+        { kind: 'fate', role: 'captive', choice: key, victim: victimId, by: byId });
+      return { ok: true, choice: key, label: c.label, text: line, default: c.default };
+    }
+
+    /** 玩家被俘后自己接的一句话（记战报就行，不剩任何数值） */
+    fatePlayerSay(victimId, byId, choice, say) {
+      const v = this.factions[victimId];
+      const by = this.factions[byId];
+      const c = FATE_ENEMY_CHOICE[choice];
+      if (!v || !by || !c) return { ok: false, reason: '没有这条线' };
+      const body = String(say == null ? '' : say).replace(/\s+/g, ' ').trim() || c.default;
+      this.log(`【${v.name}】${this.leaderName(victimId)}应曰：${body}`, 'lore',
+        { kind: 'fate', role: 'captive-say', choice, victim: victimId, by: byId, fateText: body });
+      return { ok: true, text: body };
     }
 
     /* =========================================================
@@ -985,6 +1222,7 @@
         // 每个势力本局绑定的 AI 脚本 id（混合模式分配结果也一起存，读档后不再被重新洗牌改掉）
         factions: this.factions.map((f, i) => ({
           name: f.name, color: f.color, alive: f.alive, ai: f.ai,
+          leader: f.leader || undefined,   // 首领名（外交 / 灭国弹窗用），老存档没有就现起
           forceAI: f.forceAI || undefined,
           aiId: (global.AILoader && global.AILoader.idFor && global.AILoader.idFor(i, f.forceAI)) || undefined
         })),
@@ -1062,6 +1300,7 @@
         color: f.color || '#888',
         alive: f.alive !== false,
         ai: !!f.ai,
+        leader: f.leader || null,             // 首领名：老存档没存，下面 ensureNames 会现起
         forceAI: f.forceAI || undefined,      // 玩家点「AI 托管」接管的势力：固定用这套 AI
         aiId: f.aiId || undefined             // 本局分配到的 AI 脚本 id（老存档没有时再从日志兜底解析）
       }));
@@ -1090,6 +1329,8 @@
       if (this.rng && this.rng.setState) this.rng.setState(data.rngState | 0);
 
       this._recoverAiIdsFromLogs();
+      // 首领名：上面那次 ensureNames 跑在 factions 赋值之前，这里补一次（老存档没存过）
+      for (const f of this.factions) if (!f.leader) f.leader = this._pickName('leader');
       this.recompute();
       return this;
     }
@@ -1492,7 +1733,27 @@
       } else {
         this.recompute();   // 跨图进攻会改归属，这里会顺带报出"图被切断 / 连成一片"
       }
-      return { ok: true };
+
+      // 灭国：进攻方把对手的最后一格（也就是最后一座仓库）拿下了。
+      // 判定放这里，UI 直接拿 eliminated 去开弹窗 —— AI 打的也一样能返回。
+      // 「仓库全没了」就算灭：只剩一格残部的那种（按规则不建仓库）也一并算，
+      // 但同一家只报一次，免得反复弹。
+      const eliminated = [];
+      if (chk.kind !== 'move' && victim != null && victim !== s.owner) {
+        const regions = this.regionsOf(victim);
+        const hasCells = regions.length > 0;
+        const hasWh = regions.some(r => !!r.warehouse);
+        const vf = this.factions[victim];
+        if (vf && !vf.doomed && (!hasCells || !hasWh)) {
+          vf.doomed = true;
+          eliminated.push({ faction: victim, by: s.owner, reason: hasCells ? 'nowarehouse' : 'nocells' });
+        }
+      }
+      if (eliminated.length) {
+        if (!this.elimQueue) this.elimQueue = [];   // UI 每帧来取一次（drainElim）
+        for (const e of eliminated) this.elimQueue.push(e);
+      }
+      return { ok: true, eliminated };
     }
 
     canRecruit(nodeId, level, fid) {

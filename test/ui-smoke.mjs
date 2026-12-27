@@ -217,14 +217,19 @@ try {
     }
   }
 
-  // 名字显示三档（默认 / 全显 / 全隐）：按钮、控制台、渲染器三边同步
+  // 「名称」按钮（1.7 起改成"钉住这一格的地名"）+ 控制台三档仍然可用
   {
-    ok(App.nameMode === 'default' && App.renderer.view.nameMode === 'default', '名字显示出厂是「默认」');
-    ok(App._btnNames && String(App._btnNames.textContent).indexOf('默认') >= 0,
+    ok(App._btnNames && String(App._btnNames.textContent).indexOf('钉住') >= 0,
       `右侧「名称」按钮就位：${App._btnNames && App._btnNames.textContent}`);
-    ok(App.setNamesMode() === 'all' && App.renderer.view.nameMode === 'all', '点一下 → 全显，渲染器同步');
-    ok(App.setNamesMode() === 'off' && String(App._btnNames.textContent).indexOf('全隐') >= 0, '再点一下 → 全隐');
-    ok(App.setNamesMode() === 'default' && String(App._btnNames.textContent).indexOf('默认') >= 0, '再点一下回到默认');
+    const mine = App.game.nodes.find(n => n.owner === App.game.current);
+    App.selectNode(mine.id);
+    const on = App.togglePin();
+    ok(on === true && App.pinnedNames.has(mine.id) && App.renderer.view.pinnedNames.has(mine.id),
+      '点一下 → 这一格地名钉住（渲染器同步）');
+    ok(String(App._btnNames.textContent).indexOf('松开') >= 0, '按钮变成「松开此格地名」');
+    const off = App.togglePin();
+    ok(off === false && !App.pinnedNames.has(mine.id), '再点一下 → 这一格恢复默认');
+    App.selectNode(null);
     ok(String(App.console.dispatch('names', ['全显'])).indexOf('全显') >= 0 && App.nameMode === 'all' &&
       App.renderer.view.nameMode === 'all', '控制台 names 全显 也能切（渲染器跟着走）');
     App.setNamesMode('default');
@@ -242,6 +247,32 @@ try {
     ok(e && e.kind === 'edict', '张布之后进了战报');
     ok(e && e.edict === '第一行\n第二行\n第三行', `换行保留、空行去掉：${JSON.stringify(e && e.edict)}`);
     ok(e && e.text.indexOf('\n') < 0 && e.text.indexOf(' ／ ') > 0, '战报那一行用 ／ 代替换行');
+  }
+
+  // 外交按钮：点敌方仓库时，"改地名/改小兵名"的位置让给"劝降/羞辱"
+  {
+    const f = App.game.factions[App.game.current];
+    if (f) f.ai = false;
+    const wh = App.game.nodes.find(n => n.owner != null && n.owner !== App.game.current && n.building === 'warehouse');
+    if (wh) {
+      App.selectNode(wh.id);
+      App.refreshPanel();
+      ok(App._btnCellName.hidden === true && App._btnSoldierName.hidden === true,
+        '选中敌方仓库：改地名 / 改小兵名 收起来了');
+      ok(App._btnPersuade && App._btnPersuade.hidden === false &&
+        App._btnHumiliate && App._btnHumiliate.hidden === false, '劝降 / 羞辱 顶到原来的位置上');
+      const dlg = App.openDiplomacyDialog('persuade', wh.id);
+      ok(dlg && dlg.mask && dlg.acts, '外交弹窗能开（有输入框和「遣使」）');
+      if (dlg) dlg.close();
+      App.selectNode(null);
+    }
+    // 灭国弹窗（两种下场都开一次，保证不抛错）
+    const m1 = App.showVictoryFate({ faction: 1, by: App.game.current });
+    ok(m1 && m1.card, '灭国弹窗能开');
+    if (m1) m1.close();
+    const m2 = App.showPlayerFate({ faction: App.game.current, by: 1 });
+    ok(m2 && m2.card, '玩家被灭的弹窗能开');
+    if (m2) m2.close();
   }
 
   // 招募/建堡垒的按钮砍掉之后，自己的地盘上得写着怎么招兵

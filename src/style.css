@@ -510,3 +510,91 @@ textarea.edict-text::placeholder { color: #6d5f49; }
   from { opacity: 0; transform: translateY(6px) }
   to   { opacity: 1; transform: none }
 }
+
+/* ============================================================
+ * 灭国 / 外交弹窗：和进山那套同一个皮，冷一点、硬一点
+ * ============================================================ */
+.fate-modal {
+  position: fixed; inset: 0; z-index: 950;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(8,6,6,.8), rgba(2,2,4,.94));
+  animation: omenFade .22s ease-out;
+}
+.fate-card {
+  position: relative;
+  width: min(560px, 92vw);
+  max-height: 86vh; overflow-y: auto;
+  padding: 26px 30px 16px;
+  text-align: center;
+  color: #e8dcc6;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(120,40,36,.16), transparent 62%),
+    linear-gradient(180deg, #1a1512, #0f0d0b 70%);
+  border: 1px solid #5d4436;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.65), 0 26px 80px rgba(0,0,0,.8), inset 0 0 60px rgba(0,0,0,.6);
+  animation: omenIn .34s cubic-bezier(.2,.9,.25,1.1);
+}
+.fate-card::before,
+.fate-card::after {
+  content: '';
+  position: absolute; left: 10%; right: 10%; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(190,120,90,.42), transparent);
+}
+.fate-card::before { top: 9px; }
+.fate-card::after { bottom: 9px; }
+.fate-seal {
+  position: absolute; top: 14px; right: 16px;
+  width: 30px; height: 30px; line-height: 30px;
+  font-size: 17px; color: #f0cdc0;
+  background: rgba(120,28,22,.7);
+  border: 1px solid rgba(240,205,192,.4);
+  border-radius: 2px;
+  transform: rotate(-7deg);
+}
+.fate-kick { font-size: 11px; letter-spacing: 5px; color: #b5715c; }
+.fate-title {
+  margin-top: 6px;
+  font-size: 18px; letter-spacing: 2px; color: #f3e3c6;
+  line-height: 1.6;
+}
+.fate-body { margin-top: 12px; text-align: left; }
+.fate-text {
+  margin: 0 0 10px;
+  font-size: 14px; line-height: 1.95; letter-spacing: .5px;
+  color: #e6dbc7;
+  text-align: justify;
+  animation: omenRise .5s ease-out both;
+}
+.fate-acts {
+  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+  margin-top: 14px;
+}
+.fate-acts:empty { display: none; }
+.fate-acts button {
+  padding: 6px 18px;
+  font-size: 13px; letter-spacing: 3px;
+  color: #e7d6b4;
+  background: linear-gradient(180deg, #2a231c, #1b1712);
+  border: 1px solid #6b543a; border-radius: 2px;
+  cursor: pointer;
+}
+.fate-acts button:hover { border-color: #a98a55; color: #fff3d8; }
+.fate-acts button.primary {
+  color: #241b08;
+  background: linear-gradient(180deg, #edd28a, #d2ae5c);
+  border-color: #f0d99b;
+}
+.fate-foot { margin-top: 10px; font-size: 10.5px; color: #6c6152; }
+
+/* 外交 / 灭国弹窗里的输入框 */
+.diplo-text {
+  width: 100%; box-sizing: border-box;
+  margin: 4px 0 2px; padding: 9px 11px;
+  font-family: inherit; font-size: 13px; line-height: 1.8;
+  color: #efe3c8;
+  background: rgba(0,0,0,.42);
+  border: 1px solid #5d4a34; border-radius: 2px;
+  resize: vertical;
+}
+.diplo-text:focus { outline: none; border-color: #a98a55; }

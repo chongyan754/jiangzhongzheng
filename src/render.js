@@ -49,6 +49,7 @@
         selectedMountain: null,   // 选中的山（id），和 selected 互斥
         hoverMountain: null,
         nameMode: 'default',      // 名字显示：default（只写无主地名 + 2 级以上兵名）/ all / off
+        pinnedNames: new Set(),   // 被玩家"钉住"的格子 id：不管缩到多小、不管有没有主，都写名字
         flags: cfg.flags,
         zoom: 1
       };
@@ -532,26 +533,34 @@
         }
       }
 
-      // 5.5) 名字：格子名（放大到看得清才画）与山名（画在山的重心）
+      // 5.5) 名字：格子名与山名（不放大就看不清，所以按 LOD 分级）
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      if (nm !== 'off' && s >= LOD.cellName) {
+      // 5.5) 地名：默认只写"无主"的（有主的地盘让给颜色和图标）；
+      //      被"钉住"的格子（pinnedNames）不管缩到多小、不管有没有主，一律写出来
+      const pinnedSet = this.view.pinnedNames;
+      const anyPinned = !!(pinnedSet && pinnedSet.size);
+      if (nm !== 'off' && (s >= LOD.cellName || anyPinned)) {
         const ix0 = Math.max(0, v.x0), iy0 = Math.max(0, v.y0);
         const ix1 = Math.min(this.width - 1, v.x1), iy1 = Math.min(this.height - 1, v.y1);
-        ctx.font = `${Math.max(8, Math.round(s * 0.24))}px ${C.font}`;
+        const fsBig = Math.max(8, Math.round(s * 0.24));
         for (let y = iy0; y <= iy1; y++) {
           for (let x = ix0; x <= ix1; x++) {
             const nd = this.nodeAt(x, y);
             if (!nd || !nd.name) continue;
-            // 默认只写"无主"的地名（有主的地盘让给颜色和图标），选中的那格永远写出来
-            if (nm === 'default' && nd.owner !== null && nd.id !== this.view.selected) continue;
+            const isPinned = !!(anyPinned && pinnedSet.has(nd.id));
+            if (s < LOD.cellName && !isPinned) continue;    // 太小了，只有钉住的才写
+            // 默认只写"无主"的地名；选中的那格、钉住的那格永远写出来
+            if (nm === 'default' && nd.owner !== null && nd.id !== this.view.selected && !isPinned) continue;
+            ctx.font = `${isPinned && s < LOD.cellName ? Math.max(11, fsBig) : fsBig}px ${C.font}`;
             // 有兵/有建筑的格子：名字让到上沿，别压住图标；空格子居中写
             const busy = !!(nd.soldier || nd.building);
             const tx = this.tx + x * s + s / 2;
             const ty = this.ty + y * s + s * (busy ? 0.15 : 0.5);
             ctx.fillStyle = 'rgba(0,0,0,0.55)';
             ctx.fillText(nd.name, tx + 0.9, ty + 0.9);
-            ctx.fillStyle = nd.owner === null ? 'rgba(214,223,236,0.68)' : 'rgba(255,255,255,0.92)';
+            ctx.fillStyle = isPinned ? 'rgba(255,226,142,0.95)'
+              : nd.owner === null ? 'rgba(214,223,236,0.68)' : 'rgba(255,255,255,0.92)';
             ctx.fillText(nd.name, tx, ty);
           }
         }

@@ -19,7 +19,9 @@
       this.autoSkip = true;      // 「结束回合自动跳过」：默认开，结束回合直接跑完（顶栏按钮可关）
       this.batchMode = false;     // 「批量」：按住左键划过格子，1 级兵挨个派过去
       // 名字显示：default = 只写无主地名 + 2 级及以上小兵名 / all = 全写 / off = 全不写
+      // （右侧那个「名称」按钮现在不再切档，改成给选中的格子"钉住地名"）
       this.nameMode = 'default';
+      this.pinnedNames = new Set();   // 钉住的格子 id：缩到多小都写着它的地名
       this._mtnFoldOpen = false;  // 山面板里「接壤」那一栏展开过没有（刷新面板时记住）
       this._paint = null;         // 正在拖的那一笔（{x, y, seen}）
       // 镜头是否跟随程序自动移动：用户一旦自己缩放/拖动就关掉，免得把视角抢回去
@@ -83,6 +85,7 @@
       this.game = new global.Game(graph, this.cfg);
       this.renderer.attach(this.game);
       this.renderer.view.nameMode = this.nameMode;   // 换渲染器 / 换地图后名字显示设置不掉
+      this.renderer.view.pinnedNames = this.pinnedNames;
       this.wrapRenderer();
       this.renderer.view.selected = null;
       this.renderer.view.selectedMountain = null;
@@ -479,7 +482,12 @@
       }
       if (v.selected != null && v.targets.has(id)) {
         const res = this.game.move(v.selected, id);
-        if (res.ok) { this.afterAction(); this.selectNode(id); return; }
+        if (res.ok) {
+          this.afterAction();
+          this.selectNode(id);
+          this.drainElim();     // 打掉了人家的最后一座仓库 → 走灭国结算
+          return;
+        }
       }
       this.selectNode(id);
     },
@@ -577,6 +585,7 @@
           const step = it.next();
           perf.game += Date.now() - t0;
           if (step.done) break;
+          this.drainElim();   // AI 打掉的势力：该弹的弹（只弹跟你有关的）
 
           // ── 快进模式：用户已经点了「跳过等待」，接下来他不想看过程 ──
           // 所以这一段既不重绘画布、也不刷面板、也不逐条打控制台，只推进逻辑。
@@ -683,11 +692,45 @@
       btn.classList.toggle('on', this.autoSkip);
     },
 
-    /* ---------------- 名字显示（默认 / 全显 / 全隐） ---------------- */
+    /* ---------------- 名字显示：右侧「名称」按钮 = 钉住选中格的地名 ---------------- */
 
-    /** 不传参 = 三档循环：默认 → 全显 → 全隐 → 默认。
-     *  默认：只写"无主"的地名 + 2 级及以上小兵的名字 + 山名；
-     *  全显：所有地名、所有兵名；全隐：一个字都不写（地名去右侧面板看）。 */
+    /** 右侧那个「名称」按钮：不再切档，只管"钉住 / 松开"当前选中的那一格。
+     *  钉住之后，这一格的地名不管缩到多小、不管有没有主，一律写着（金色）。 */
+    togglePin() {
+      const v = this.renderer.view;
+      if (v.selected == null || !this.game) {
+        this.console.print('先在地图上点一个格子，再点「钉住地名」', 'warn');
+        return null;
+      }
+      const id = v.selected;
+      const n = this.game.nodes[id];
+      const on = !this.pinnedNames.has(id);
+      if (on) this.pinnedNames.add(id); else this.pinnedNames.delete(id);
+      v.pinnedNames = this.pinnedNames;
+      this.syncPinButton();
+      this.redraw();
+      this.console.print(on
+        ? `「${n.name || '无名之地'}」的地名钉住了：缩到多小都写着它`
+        : `「${n.name || '无名之地'}」恢复默认显示`, 'sys');
+      return on;
+    },
+
+    /** 把「名称」按钮的文字/高亮同步成"这一格钉没钉住" */
+    syncPinButton() {
+      const b = this._btnNames;
+      if (!b) return;
+      const v = this.renderer.view;
+      const id = v.selected;
+      const pinned = id != null && this.pinnedNames.has(id);
+      b.textContent = pinned ? '松开此格地名' : '钉住此格地名';
+      b.classList.toggle('on', pinned);
+      b.disabled = id == null;
+      b.title = id == null
+        ? '先点一个格子，再点这里把它的地名钉在地图上'
+        : (pinned ? '再点一下，这一格恢复按缩放显示' : '钉住：缩到多小、有没有主，都写着这一格的地名');
+    },
+
+    /** 名字显示三档（只留给控制台 `names` 用；右侧按钮已经改成钉地名了） */
     setNamesMode(mode) {
       const ORDER = ['default', 'all', 'off'];
       let next = mode == null ? null : String(mode).toLowerCase();
@@ -702,24 +745,9 @@
       }
       this.nameMode = next;
       if (this.renderer && this.renderer.view) this.renderer.view.nameMode = next;
-      this.syncNamesButton();
       this.redraw();
       if (this.minimap) { this.minimap.invalidate(); this.minimap.draw(); }
       return next;
-    },
-
-    syncNamesButton() {
-      const b = this._btnNames;
-      if (!b) return;
-      const LABEL = { default: '名称：默认', all: '名称：全显', off: '名称：全隐' };
-      const TIP = {
-        default: '默认：只写无主的地名、2 级及以上小兵的名字和山名 —— 点一下改成「全显」',
-        all: '全显：所有地名、所有小兵名都写出来 —— 点一下改成「全隐」',
-        off: '全隐：地图上一个字都不写（地名去右侧面板看）—— 点一下改回「默认」'
-      };
-      b.textContent = LABEL[this.nameMode] || LABEL.default;
-      b.title = TIP[this.nameMode] || TIP.default;
-      b.classList.toggle('on', this.nameMode === 'all');
     },
 
     undo() {
@@ -763,12 +791,12 @@
       if (vbox) {
         vbox.innerHTML = '';
         const nb = document.createElement('button');
-        nb.dataset.act = 'names';
-        nb.textContent = '名称：默认';
-        nb.addEventListener('click', () => this.setNamesMode());   // 不传参 = 三档循环
+        nb.dataset.act = 'pin';
+        nb.textContent = '钉住此格地名';
+        nb.addEventListener('click', () => this.togglePin());
         vbox.appendChild(nb);
         this._btnNames = nb;
-        this.syncNamesButton();
+        this.syncPinButton();
       }
 
       // 山的两个选项：只有"你的领土直接贴着这座山"时才亮
@@ -802,6 +830,11 @@
         };
         this._btnCellName = mk('改地名…', 'rename-cell', () => this.doRename('cell'));
         this._btnSoldierName = mk('给小兵改名…', 'rename-soldier', () => this.doRename('soldier'));
+        // 点敌方的仓库格子时，这两个按钮顶上"改地名 / 改小兵名"的位置（纯嘴仗，不改数值）
+        this._btnPersuade = mk('劝降…', 'persuade', () => this.doDiplomacy('persuade'));
+        this._btnHumiliate = mk('羞辱…', 'humiliate', () => this.doDiplomacy('humiliate'));
+        this._btnPersuade.hidden = true;
+        this._btnHumiliate.hidden = true;
         this._btnEdict = mk('张布檄文…', 'edict', () => this.doEdict());
       }
     },
@@ -936,11 +969,10 @@
       this.openEdictDialog();
     },
 
-    /** 檄文弹窗：多行输入、字数提示、Ctrl+Enter 张布、Esc 取消 */
+    /** 檄文弹窗：多行输入、字数提示（不设上限）、Ctrl+Enter 张布、Esc 取消 */
     openEdictDialog() {
       const d = global.document;
       if (!d || !d.body) return null;
-      const MAX = 200;
       const old = d.querySelector && d.querySelector('.edict-modal');
       if (old && old.parentNode) old.parentNode.removeChild(old);
 
@@ -959,8 +991,7 @@
 
       const ta = d.createElement('textarea');
       ta.className = 'edict-text';
-      ta.placeholder = '写点什么……换行随你，Ctrl+Enter 张布，Esc 取消';
-      ta.maxLength = MAX;
+      ta.placeholder = '写点什么……换行随你，字数不设上限，Ctrl+Enter 张布，Esc 取消';
       ta.rows = 8;
 
       const foot = d.createElement('div');
@@ -968,7 +999,7 @@
 
       const count = d.createElement('span');
       count.className = 'edict-count';
-      count.textContent = `0 / ${MAX}`;
+      count.textContent = '已写 0 字';
 
       const cancel = d.createElement('button');
       cancel.textContent = '取消';
@@ -988,7 +1019,7 @@
       d.body.appendChild(mask);
 
       const close = () => { if (mask.parentNode) mask.parentNode.removeChild(mask); };
-      const sync = () => { count.textContent = `${ta.value.length} / ${MAX}`; };
+      const sync = () => { count.textContent = `已写 ${ta.value.length} 字`; };
 
       const submit = () => {
         const text = String(ta.value || '');
@@ -1026,6 +1057,307 @@
       d.textContent = `檄文 · ${this.game.factionName(this.game.current)}：${text}`;
       global.document.body.appendChild(d);
       global.setTimeout(() => { if (d.parentNode) d.parentNode.removeChild(d); }, 9000);
+    },
+
+    /* ---------------- 通用「仪式感」弹窗（外交 / 灭国 都用这套皮） ---------------- */
+
+    /** cfg: { kick, title, seal, paras:[], extra:<DOM>, foot, closable, actions:[{label,primary,onClick(api)}] }
+     *  返回 { mask, card, body, acts, close }。同一时间只留一个。 */
+    storyModal(cfg) {
+      const d = global.document;
+      if (!d || !d.body) return null;
+      const old = d.querySelector && d.querySelector('.fate-modal');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+
+      const mk = (tag, cls, txt) => {
+        const el = d.createElement(tag);
+        if (cls) el.className = cls;
+        if (txt != null) el.textContent = txt;
+        return el;
+      };
+
+      const mask = mk('div', 'fate-modal');
+      const card = mk('div', 'fate-card');
+      if (cfg.seal) card.appendChild(mk('div', 'fate-seal', String(cfg.seal).slice(0, 1)));
+      if (cfg.kick) card.appendChild(mk('div', 'fate-kick', cfg.kick));
+      if (cfg.title) card.appendChild(mk('div', 'fate-title', cfg.title));
+
+      const body = mk('div', 'fate-body');
+      for (const t of (cfg.paras || [])) if (t) body.appendChild(mk('p', 'fate-text', t));
+      if (cfg.extra) body.appendChild(cfg.extra);
+      card.appendChild(body);
+
+      const acts = mk('div', 'fate-acts');
+      card.appendChild(acts);
+      const foot = mk('div', 'fate-foot', cfg.foot || '');
+      card.appendChild(foot);
+
+      mask.appendChild(card);
+      d.body.appendChild(mask);
+
+      let closed = false;
+      const api = { mask, card, body, acts, foot, close: null };
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        if (d.removeEventListener) d.removeEventListener('keydown', onKey, true);
+        const host = mask.parentNode;
+        if (host && host.removeChild) host.removeChild(mask);
+        if (cfg.onClose) cfg.onClose();
+      };
+      api.close = close;
+
+      const onKey = (e) => {
+        const k = e && e.key;
+        if (k === 'Enter' || k === 'Escape') {
+          if (e.preventDefault) e.preventDefault();
+          close();
+        }
+      };
+      const closable = cfg.closable !== false;
+      if (closable && d.addEventListener) d.addEventListener('keydown', onKey, true);
+
+      for (const a of (cfg.actions || [])) {
+        const b = mk('button', a.primary ? 'primary' : '', a.label);
+        if (a.act) b.dataset.act = a.act;
+        b.addEventListener('click', (ev) => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          a.onClick(api);
+        });
+        acts.appendChild(b);
+      }
+      if (closable) mask.addEventListener('click', close);
+      card.addEventListener('click', (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+      return api;
+    },
+
+    /** 给 textarea 挂 Ctrl+Enter（和檄文弹窗一个手感） */
+    bindCtrlEnter(ta, fn) {
+      if (!ta || !ta.addEventListener) return;
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          if (e.preventDefault) e.preventDefault();
+          fn();
+        }
+      });
+    },
+
+    /* ---------------- 外交（纯摆设）：劝降 / 羞辱 ---------------- */
+
+    doDiplomacy(kind) {
+      const g = this.game;
+      if (!g) return;
+      if (this.busy) { this.console.print('AI 正在行动，等它跑完再遣使', 'warn'); return; }
+      const id = this.renderer.view.selected;
+      if (id == null) { this.console.print('先点一个敌方的仓库格子', 'warn'); return; }
+      const n = g.nodes[id];
+      if (!n || n.building !== 'warehouse' || n.owner == null || n.owner === g.current) {
+        this.console.print('外交只走仓库：点敌方的仓库格子再遣使', 'warn');
+        return;
+      }
+      const f = g.factions[g.current];
+      if (f && f.ai) { this.console.print('AI 托管的时候不办外交', 'warn'); return; }
+      this.openDiplomacyDialog(kind === 'humiliate' ? 'humiliate' : 'persuade', id);
+    },
+
+    openDiplomacyDialog(kind, nodeId) {
+      const g = this.game;
+      const d = global.document;
+      const isHum = kind === 'humiliate';
+      const tgt = g.nodes[nodeId].owner;
+      const tname = g.factionName(tgt);
+      const leader = g.leaderName(tgt);
+
+      const ta = d.createElement('textarea');
+      ta.className = 'diplo-text';
+      ta.rows = 4;
+      ta.value = g.diplomacyDefault(kind);
+
+      const api = this.storyModal({
+        kick: isHum ? '遣 使 羞 辱' : '遣 使 劝 降',
+        title: `「${tname}」· 首领 ${leader}`,
+        seal: tname,
+        paras: [isHum
+          ? '使者带你的话出城，一路骂到对面仓门下。对面会怎么回，全看你这一句。'
+          : '使者捧着书信出城，隔着护城河喊话。对面会怎么回，全看你这一句。'],
+        extra: ta,
+        foot: 'Ctrl+Enter 遣使 · Esc 当没这回事',
+        actions: [
+          {
+            label: '遣使', primary: true, act: 'send', onClick: (a) => {
+              const res = g.diplomacy(kind, nodeId, ta.value);
+              if (!res.ok) { this.console.print('外交没成：' + res.reason, 'warn'); return; }
+              a.close();
+              this.showDiplomacyResult(res);
+            }
+          },
+          { label: '算了', onClick: (a) => a.close() }
+        ]
+      });
+      if (api) this.bindCtrlEnter(ta, () => { if (api.acts.children[0]) api.acts.children[0].click(); });
+      if (ta.focus) ta.focus();
+      return api;
+    },
+
+    showDiplomacyResult(res) {
+      const isHum = res.kind === 'humiliate';
+      if (global.SFX) global.SFX.play('select');
+      this.storyModal({
+        kick: isHum ? '羞 辱 之 报' : '劝 降 之 报',
+        title: `「${res.target.name}」· 首领 ${res.target.leader}`,
+        seal: res.target.name,
+        paras: [`我方使者说：${res.text}`, res.reply],
+        foot: '按 回车 / Esc 收起（一个数值都没变，骂得痛快就行）'
+      });
+      if (this.console) this.console.print(`外交：${res.target.name}的${res.target.leader}没有答应`, 'lore');
+      return res;
+    },
+
+    /* ---------------- 灭国：敌首的两种下场 ---------------- */
+
+    /** 把 game.elimQueue 里攒下的灭国事件取出来处理。
+     *  只有"跟你有关"的才弹窗：你灭的、或你被灭的；AI 互相吃掉的只留在战报里。 */
+    drainElim() {
+      const g = this.game;
+      if (!g || !g.elimQueue || !g.elimQueue.length) return false;
+      const queue = g.elimQueue.splice(0, g.elimQueue.length);
+      let opened = false;
+      for (const e of queue) {
+        if (e.faction === g.current) { this.showPlayerFate(e); opened = true; }
+        else if (e.by === g.current) { this.showVictoryFate(e); opened = true; }
+      }
+      return opened;
+    },
+
+    /** 玩家灭掉一家：50% 敌首死于乱军；50% 被俘，三条路随你挑 */
+    showVictoryFate(e) {
+      const g = this.game;
+      const res = g.fateStart(e.faction, e.by);
+      if (!res || !res.ok) return null;
+
+      if (res.mode === 'killed') {
+        return this.storyModal({
+          kick: '灭 国',
+          title: `「${res.victim.name}」亡了 · 首领 ${res.victim.leader}`,
+          seal: res.victim.name,
+          paras: [res.text],
+          foot: '按 回车 / Esc 收起',
+          actions: [{ label: '收起', primary: true, onClick: (a) => a.close() }]
+        });
+      }
+
+      return this.storyModal({
+        kick: '灭 国 · 生 擒',
+        title: `${res.victim.leader}（${res.victim.name}）跪在阶下`,
+        seal: res.victim.name,
+        paras: [res.text, '三条路，都在你一句话里。'],
+        foot: '选一条 —— 后面那句也随你改',
+        actions: [
+          { label: '招降', act: 'recruit', onClick: (a) => this.askDeclare(a, 'recruit', res) },
+          { label: '处决', act: 'execute', onClick: (a) => this.askDeclare(a, 'execute', res) },
+          { label: '收入后宫', act: 'harem', onClick: (a) => this.askDeclare(a, 'harem', res) }
+        ]
+      });
+    },
+
+    /** 第二步：让你把"王曰"改一遍（默认已经填好） */
+    askDeclare(prev, key, res) {
+      const g = this.game;
+      const d = global.document;
+      const c = (res.choices || []).find(x => x.key === key);
+      if (prev && prev.close) prev.close();
+
+      const ta = d.createElement('textarea');
+      ta.className = 'diplo-text';
+      ta.rows = 3;
+      ta.value = c ? c.declare : '';
+
+      const api = this.storyModal({
+        kick: `王 曰 · ${c ? c.label : ''}`,
+        title: `「${res.victim.name}」· ${res.victim.leader} 等着你开口`,
+        seal: res.victim.name,
+        paras: ['这句话他会听见。写下去，就定局了。'],
+        extra: ta,
+        foot: 'Ctrl+Enter 定夺 · Esc 就当没说',
+        actions: [
+          {
+            label: '定夺', primary: true, act: 'decide', onClick: (a) => {
+              const r = g.fateDecide(key, res.victim.id, res.by ? res.by.id : g.current, ta.value);
+              if (!r.ok) { this.console.print('没成：' + r.reason, 'warn'); return; }
+              a.close();
+              this.showFateReact(r, res);
+            }
+          },
+          { label: '再想想', onClick: (a) => a.close() }
+        ]
+      });
+      if (api) this.bindCtrlEnter(ta, () => { if (api.acts.children[0]) api.acts.children[0].click(); });
+      if (ta.focus) ta.focus();
+      return api;
+    },
+
+    showFateReact(r, res) {
+      return this.storyModal({
+        kick: `定 局 · ${r.label}`,
+        title: `「${res.victim.name}」的命运已定`,
+        seal: res.victim.name,
+        paras: [`你说：${r.text}`, r.reply],
+        foot: '按 回车 / Esc 收起',
+        actions: [{ label: '收起', primary: true, onClick: (a) => a.close() }]
+      });
+    },
+
+    /** 轮到玩家自己被打掉：50% 战死；50% 被俘，对面替你挑一条，你还能回一句 */
+    showPlayerFate(e) {
+      const g = this.game;
+      const d = global.document;
+      const res = g.fateStart(e.faction, e.by);
+      if (!res || !res.ok) return null;
+
+      if (res.mode === 'killed') {
+        return this.storyModal({
+          kick: '亡 国',
+          title: `你死在了「${g.factionName(e.by)}」的刀下`,
+          seal: res.victim.name,
+          paras: [res.text],
+          foot: '按 回车 / Esc 收起 —— 这一局照旧往下走',
+          actions: [{ label: '认了', primary: true, onClick: (a) => a.close() }]
+        });
+      }
+
+      const pickRes = g.fateEnemyDecide(e.faction, e.by);
+      if (!pickRes || !pickRes.ok) return null;
+
+      const ta = d.createElement('textarea');
+      ta.className = 'diplo-text';
+      ta.rows = 3;
+      ta.value = pickRes.default;
+
+      const api = this.storyModal({
+        kick: '被 俘',
+        title: `你落在「${g.factionName(e.by)}」手里`,
+        seal: g.factionName(e.by),
+        paras: [res.text, pickRes.text, `对面选了「${pickRes.label}」。这一句，轮到你说了。`],
+        extra: ta,
+        foot: 'Ctrl+Enter 说出口 · Esc 一言不发',
+        actions: [
+          {
+            label: '照此回话', primary: true, act: 'say', onClick: (a) => {
+              g.fatePlayerSay(e.faction, e.by, pickRes.choice, ta.value);
+              a.close();
+            }
+          },
+          {
+            label: '不吭声', onClick: (a) => {
+              g.fatePlayerSay(e.faction, e.by, pickRes.choice, '（一言不发）');
+              a.close();
+            }
+          }
+        ]
+      });
+      if (api) this.bindCtrlEnter(ta, () => { if (api.acts.children[0]) api.acts.children[0].click(); });
+      if (ta.focus) ta.focus();
+      return api;
     },
 
     refreshAll() {
@@ -1241,16 +1573,23 @@
       const node = v.selected == null ? null : g.nodes[v.selected];
       const m = (v.selectedMountain == null || !g.mountains) ? null : g.mountains[v.selectedMountain];
       const mineNode = !!node && node.owner === g.current;
+      // 选中的是"敌方的仓库"：把改地名/改小兵名的位置腾给"劝降 / 羞辱"
+      const enemyWh = !!node && node.building === 'warehouse' && node.owner != null && node.owner !== g.current;
       const set = (el, ok, tip) => { if (!el) return; el.disabled = !ok; el.title = tip || ''; };
 
       // 选中山的时候，"改地名 / 给小兵改名"收起来（山有自己的改名按钮），檄文照旧
-      if (this._btnCellName) this._btnCellName.hidden = !!m;
-      if (this._btnSoldierName) this._btnSoldierName.hidden = !!m;
+      if (this._btnCellName) this._btnCellName.hidden = !!m || enemyWh;
+      if (this._btnSoldierName) this._btnSoldierName.hidden = !!m || enemyWh;
+      if (this._btnPersuade) this._btnPersuade.hidden = !enemyWh;
+      if (this._btnHumiliate) this._btnHumiliate.hidden = !enemyWh;
+      this.syncPinButton();
 
       set(this._btnCellName, human && mineNode, human ? '只能改自己的格子' : '轮到你自己的回合、且不是 AI 托管时才能改名');
       set(this._btnSoldierName, human && mineNode && !!node.soldier, '只能改自己麾下的小兵');
       set(this._btnEdict, human, human ? '写一句话张布全图（纯摆设）' : '只有你自己能写檄文');
       set(this._btnMtnRename, human && !!m && g.mountainTouchesFaction(m, g.current), '只能改与自己领土相接的山');
+      set(this._btnPersuade, human && enemyWh, '遣使劝降：纯摆设，AI 一律拒绝并骂回来');
+      set(this._btnHumiliate, human && enemyWh, '遣使羞辱：纯嘴仗，AI 照样骂回来');
 
       const gold = g.copperOfFaction(g.current);
       const canTouch = human && !!m && g.canUseMountain(m, g.current).ok;
