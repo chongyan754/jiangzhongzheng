@@ -1,5 +1,11 @@
 /* ============================================================
- * ai.js —— 势力 AI
+ * ai.js —— 势力 AI【海量小兵版】
+ *
+ * 本版 = 「经典模式」逐行照搬，**唯一改动**是 pickLevel 里的 top：
+ *     经典： low > 1 ? maxLevel : min(2, maxLevel)   （没硬目标时最多招 2 级）
+ *     本版： low > 1 ? maxLevel : 1                  （没硬目标时只招 1 级）
+ * 也就是说：铺地盘永远只用 1 级兵（预算 maxL1 用满就收手，不再拿 2 级凑数）；
+ * 只有在"面前只剩打不动的硬目标"（demandOf 给出 minLevel > 1）时才放开到 4 级。
  *
  * 设计要点：AI 不碰规则，只调用 Game 的公共接口
  *   targetsFor / canMove / move / recruit
@@ -55,11 +61,10 @@
 
     /* ---------------- 阶段二：招兵 ---------------- */
     /** 只在该图"真的需要兵"的时候招：要进攻（有活干/有硬目标）或要防守（边界被压）。
-     *  返回 { need, upgradeLevel }：
-     *    need         —— 这块图这一回合还想补几个"铺地盘"的兵（0 = 不缺）
-     *    upgradeLevel —— 想啃下现在打不动的目标，**最省一级**要几级（0 = 没有这种目标）
-     *  这两件事分开算：以前是 if/else，只要还有软柿子就永远不升级，
-     *  结果后期满场只有低级兵，2/3/4 级绝迹。 */
+     *  返回 { need, minLevel }：
+     *    need    —— 这块图这一回合还想补几个兵（0 = 按兵不动，省军费）
+     *    minLevel—— 想啃下硬目标至少需要几级兵（1 = 没硬目标）
+     */
     demandOf(r) {
       const g = this.game;
       const cnt = g.upkeepOfRegion(r);
@@ -76,23 +81,25 @@
           if (g.nodes[nb].owner !== this.fid) frontier.add(nb);
         }
       }
-      if (!frontier.size) return { need: 0, upgradeLevel: 0 };   // 被完全包住，没人可打
+      if (!frontier.size) return { need: 0, minLevel: 1 };   // 被完全包住，没人可打
 
-      let takeable = 0;         // 现在就能吃下来的
-      let upgradeLevel = 0;     // 打不动的目标里，"最便宜的那一档"需要几级
-      const R = this.R;
+      let takeable = 0;      // 现在就能吃下来的
+      let needLevel = 1;     // 想吃硬目标至少要几级
       for (const t of frontier) {
         const a = g.alertAt(t);
-        if (a < myMax) { takeable++; continue; }
-        const want = Math.min(R.maxLevel, a + 1);
-        if (want > myMax && want >= 2) {
-          upgradeLevel = upgradeLevel ? Math.min(upgradeLevel, want) : want;
-        }
+        if (a < myMax) takeable++;
+        else needLevel = Math.max(needLevel, Math.min(this.R.maxLevel, a + 1));
       }
 
       let need = 0;
-      // 有活干但没人干：能打的目标比可行动的兵还多 → 补便宜的兵去铺
+      let wantMinLevel = 1;
+      // 有活干但没人干：能打的目标比可行动的兵还多 → 招得起什么就招什么
       if (takeable > idle) need += Math.min(2, takeable - idle);
+      // 只剩打不动的东西（目标警戒都不低于我最高兵级）→ 才要求更高级的兵
+      else if (myMax > 0 && needLevel > myMax) {
+        need += 1;
+        wantMinLevel = needLevel;
+      }
       // 一块兵都没有、旁边还有地：至少立个哨兵
       if (!cnt.soldiers) need = Math.max(need, 1);
 
@@ -104,7 +111,7 @@
       }
       need += Math.min(2, exposed);
 
-      return { need: Math.max(0, need), upgradeLevel: upgradeLevel || 0 };
+      return { need: Math.max(0, need), minLevel: wantMinLevel };
     }
 
     recruitPhase() {
@@ -113,35 +120,12 @@
       for (const r of g.regionsOf(this.fid)) {
         if (!r.warehouse) continue;
         const dem = this.demandOf(r);
-        if (!dem.need && !dem.upgradeLevel) continue;              // 什么都不缺就别招，省下军费
+        if (!dem.need) continue;                                   // 不需要兵就别招，省下军费
         const cap = Math.max(2, Math.ceil(r.nodes.length / 2));    // 军队规模和领土匹配
         let got = 0;
-
-        // ① 先换一个"攻坚兵"：场上确实有打不动的目标、而且钱够，才升这一级
-        //    （只招"最省一级"，不会一上来就奔着 4 级去）
-        if (dem.upgradeLevel) {
-          if (g.upkeepOfRegion(r).soldiers < cap) {
-            const lvl = this.pickLevel(r, dem.upgradeLevel, true);
-            if (lvl) {
-              const spot = this.pickSpot(r, lvl);
-              if (spot != null) {
-                const res = g.recruit(spot, lvl);
-                if (res.ok) {
-                  this.stats.recruit++;
-                  got++;
-                  if (this.cfg.ai && this.cfg.ai.verbose) {
-                    g.log(`  AI 在 #${spot} 招募 ${lvl} 级攻坚兵（外面有警戒 ${lvl - 1} 的目标）`, 'ai');
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // ② 再用便宜的兵把地盘铺满（1 级为主，钱多到 1 级预算用满才升 2 级）
-        for (let k = 0; k < dem.need && got < maxPer; k++) {
+        for (let k = 0; k < maxPer && got < dem.need; k++) {
           if (g.upkeepOfRegion(r).soldiers >= cap) break;
-          const lvl = this.pickLevel(r, 1, false);
+          const lvl = this.pickLevel(r, dem.minLevel);
           if (!lvl) break;
           const spot = this.pickSpot(r, lvl);
           if (spot == null) break;
@@ -150,50 +134,43 @@
           this.stats.recruit++;
           got++;
           if (this.cfg.ai && this.cfg.ai.verbose) {
-            g.log(`  AI 在 #${spot} 招募 ${lvl} 级兵（需求 ${dem.need}，攻坚需 ${dem.upgradeLevel || '-'} 级）`, 'ai');
+            g.log(`  AI 在 #${spot} 招募 ${lvl} 级兵（需求 ${dem.need}，硬目标需 ${dem.minLevel} 级）`, 'ai');
           }
         }
       }
     }
 
-    /** 选等级：从**够用的最低级**往上试，只受"招募价"和"军费"两道账约束（不限名额）。
-     *  为什么是"够用的最低级"而不是"招得起的最高的"：
-     *  1 级兵才 10 块钱、军费 2，占地盘就是它干的活；一上来就买高级兵，
-     *  后期会变成"满场都是 2/4 级兵、1 级 3 级绝迹"，军费还特别重。
+    /** 选等级：从高往低试，只受"招募价"和"军费"两道账约束（不限名额）
      *  军费：正常情况下，招完之后「库存 + 收入 - 全额军费」不能为负，否则会破产全灭。
      *  余粮豁免：如果仓库余额够全军烧 3 轮军费，就不看军费账了——该上就上。
-     *  预算：1 级兵最多吃掉收入的 infantryShare，用满了才往上换 2 级。
-     *  exact=true：只招 minLevel 这一级（攻坚用，别拿更贵的替代）
-     *  minLevel：这一轮是冲着"啃硬目标"去的，就从那个等级开始试（不拿低级兵充数）。 */
-    pickLevel(r, minLevel, exact) {
+     *  预算：1 级兵最多吃掉收入的 infantryShare，剩下的攒着换高级兵。
+     *  minLevel：这一轮是冲着"啃硬目标"去的，就别拿低级兵充数了。 */
+    pickLevel(r, minLevel) {
       const g = this.game, R = this.R;
       const c = g.soldierCounts(r);
       const income = r.nodes.length >= R.incomeMinRegionSize ? r.nodes.length * R.nodeIncome : 0;
       const up = g.upkeepOfRegion(r).upkeep;
-      const treasury = r.warehouse ? r.warehouse.treasury : 0;
+      const treasury = r.warehouse.treasury;
       const base = (this.cfg.ai && this.cfg.ai.reserve) || 0;
       const share = (this.cfg.ai && this.cfg.ai.infantryShare) || 0.7;
       const maxL1 = Math.max(1, Math.floor((income * share) / R.upkeep[1]));
-      const runway = (this.cfg.ai && this.cfg.ai.runwayTurns) || 3;   // 亏得起几轮
+      const runway = (this.cfg.ai && this.cfg.ai.runwayTurns) || 3;   // 够烧几轮就可以无视军费账
       const low = Math.max(1, minLevel || 1);
-      const top = exact ? low : R.maxLevel;
+      // 本版唯一的改动：没硬目标（minLevel 还是 1）时 top 直接钉死成 1 ——
+      // 铺地盘只买 1 级兵，1 级预算用满就这一轮收手（不再拿 2 级兵凑数）。
+      // 要啃硬目标（minLevel > 1）时才放开到最高级，免得拿 1 级兵硬撞。
+      const top = low > 1 ? R.maxLevel : 1;
 
-      for (let lvl = low; lvl <= top; lvl++) {
+      for (let lvl = top; lvl >= low; lvl--) {
         if (lvl === 1 && (c[1] || 0) >= maxL1) continue;                                  // 一级兵预算已用满
         const cost = R.recruitCost[lvl];
         const u = R.upkeep[lvl];
         const reserve = base;
         if (cost > treasury - reserve) continue;
         const left = treasury - cost;
-        // 军费要看"每回合净收支"，不是只看余额：余额再多，每回合都在亏也迟早破产溃散。
-        //   养得起（up+u <= 收入）→ 随便招
-        //   养不起 → 允许轻微赤字（最多亏收入的 50%），且存款要够烧 runway 轮
-        const flow = income - (up + u);
-        if (flow < 0) {
-          if (lvl >= 3) continue;                  // 精锐兵（3/4 级）必须能自己养活自己
-          if (left < (up + u) * runway) continue;  // 想打赤字战，存款得够把全军养 runway 轮
-        }
-        if (flow >= 0 && left < 0) continue;
+        const sustainable = left + income - (up + u) >= 0;                                // 军费
+        const richEnough = left >= (up + u) * runway;                                     // 够烧 3 轮 → 军费账作废
+        if (!sustainable && !richEnough) continue;
         return lvl;
       }
       return 0;
