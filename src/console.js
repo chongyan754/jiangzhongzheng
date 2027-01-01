@@ -153,6 +153,7 @@
             '  map grid|terrain           换内置地图：纯网格 / 带山的地形图（会重开一局）',
             '  names [默认|全显|全隐]     地图上的名字怎么显示（不写参数就循环切换）',
             '  pin | 钉                 把选中的那一格地名钉住 / 松开（= 右侧「钉住此格地名」）',
+            '  mtn | 山名 [开|关]       山名单独开关（= 右侧「山名：开/关」），不影响格子名',
             '  clear                     清屏'
           ].join('\n');
 
@@ -426,6 +427,16 @@
           return `名字显示：${LABEL[mode]}  （names 不加参数可以三档循环；` +
             `只钉住某一格的地名用 pin）`;
         }
+
+        // mtnnames：山名单独开关（= 右侧「山名：开/关」按钮），格子名不受影响
+        case 'mtnnames': case 'mtn': case '山名': case 'shanming': {
+          const raw = (a[0] || '').toLowerCase();
+          const on = app.toggleMtnNames(
+            raw ? !(raw === 'off' || raw === '关' || raw === '0' || raw === 'false' || raw === 'hide') : null
+          );
+          return on ? '山名：开' : '山名：关（格子名照旧）';
+        }
+
 
         // pin：把选中的那一格地名钉住 / 松开（= 右侧「钉住此格地名」按钮）
         case 'pin': case '钉住': case '钉': {

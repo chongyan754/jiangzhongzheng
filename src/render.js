@@ -50,6 +50,7 @@
         hoverMountain: null,
         nameMode: 'default',      // 名字显示：default（只写无主地名 + 2 级以上兵名）/ all / off
         pinnedNames: new Set(),   // 被玩家"钉住"的格子 id：不管缩到多小、不管有没有主，都写名字
+        showMtnNames: true,       // 山名单独开关（右侧「山名」按钮）：false 时整层山名不画
         flags: cfg.flags,
         zoom: 1
       };
@@ -567,7 +568,7 @@
       }
 
       // 5.6) 山名：山是一大片，字可以给得比格子名大得多
-      if (nm !== 'off' && s >= LOD.mtnName && g.mountains && g.mountains.length) {
+      if (nm !== 'off' && this.view.showMtnNames !== false && s >= LOD.mtnName && g.mountains && g.mountains.length) {
         ctx.font = `${Math.round(Math.min(48, Math.max(16, s * 0.55)))}px ${C.font}`;
         for (const m of g.mountains) {
           if (!m.name) continue;

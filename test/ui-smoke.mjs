@@ -233,6 +233,18 @@ try {
     ok(String(App.console.dispatch('names', ['全显'])).indexOf('全显') >= 0 && App.nameMode === 'all' &&
       App.renderer.view.nameMode === 'all', '控制台 names 全显 也能切（渲染器跟着走）');
     App.setNamesMode('default');
+
+    // 1.7.5：山名单独一个开关，跟「钉住地名」并排
+    ok(App._btnMtnNames && String(App._btnMtnNames.textContent).indexOf('山名') >= 0,
+      `右侧「山名」按钮就位：${App._btnMtnNames && App._btnMtnNames.textContent}`);
+    ok(App.showMtnNames === true && App.renderer.view.showMtnNames === true, '山名默认是开着的');
+    ok(App.toggleMtnNames() === false && App.renderer.view.showMtnNames === false &&
+      String(App._btnMtnNames.textContent).indexOf('关') >= 0, '点一下 → 山名收起（渲染器同步）');
+    ok(App.toggleMtnNames() === true && App.renderer.view.showMtnNames === true, '再点一下 → 山名放回');
+    App.toggleMtnNames(true);
+    ok(String(App.console.dispatch('mtn', ['关'])).indexOf('关') >= 0 && App.showMtnNames === false,
+      '控制台 mtn 关 也能收');
+    App.toggleMtnNames(true);
   }
 
   // 檄文：多行文本框，换行保留，空行去掉，战报里压成一行
