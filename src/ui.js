@@ -22,6 +22,7 @@
       // （右侧那个「名称」按钮现在不再切档，改成给选中的格子"钉住地名"）
       this.nameMode = 'default';
       this.pinnedNames = new Set();   // 钉住的格子 id：缩到多小都写着它的地名
+      this.showMtnNames = true;   // 山名单独一个开关（右侧「山名」按钮 / 控制台 mtnnames）
       this._mtnFoldOpen = false;  // 山面板里「接壤」那一栏展开过没有（刷新面板时记住）
       this._paint = null;         // 正在拖的那一笔（{x, y, seen}）
       // 镜头是否跟随程序自动移动：用户一旦自己缩放/拖动就关掉，免得把视角抢回去
@@ -86,6 +87,7 @@
       this.renderer.attach(this.game);
       this.renderer.view.nameMode = this.nameMode;   // 换渲染器 / 换地图后名字显示设置不掉
       this.renderer.view.pinnedNames = this.pinnedNames;
+      this.renderer.view.showMtnNames = this.showMtnNames;
       this.wrapRenderer();
       this.renderer.view.selected = null;
       this.renderer.view.selectedMountain = null;
@@ -730,6 +732,27 @@
         : (pinned ? '再点一下，这一格恢复按缩放显示' : '钉住：缩到多小、有没有主，都写着这一格的地名');
     },
 
+    /** 山名单独开关：山一大片，字压在图上有时挡事，可以单独关掉，格子名照旧 */
+    toggleMtnNames(mode) {
+      const next = mode == null ? !this.showMtnNames : !!mode;
+      this.showMtnNames = next;
+      if (this.renderer && this.renderer.view) this.renderer.view.showMtnNames = next;
+      this.syncMtnNamesButton();
+      this.redraw();
+      this.console.print(next ? '山名重新写上了' : '山名收起来了（格子名照旧）', 'sys');
+      return next;
+    },
+
+    syncMtnNamesButton() {
+      const b = this._btnMtnNames;
+      if (!b) return;
+      b.textContent = this.showMtnNames ? '山名：开' : '山名：关';
+      b.classList.toggle('on', this.showMtnNames);
+      b.title = this.showMtnNames
+        ? '点一下，把地图上的山名全部收起来'
+        : '点一下，把山名重新写回地图上';
+    },
+
     /** 名字显示三档（只留给控制台 `names` 用；右侧按钮已经改成钉地名了） */
     setNamesMode(mode) {
       const ORDER = ['default', 'all', 'off'];
@@ -797,6 +820,14 @@
         vbox.appendChild(nb);
         this._btnNames = nb;
         this.syncPinButton();
+
+        const mb = document.createElement('button');
+        mb.dataset.act = 'mtnnames';
+        mb.textContent = '山名：开';
+        mb.addEventListener('click', () => this.toggleMtnNames());
+        vbox.appendChild(mb);
+        this._btnMtnNames = mb;
+        this.syncMtnNamesButton();
       }
 
       // 山的两个选项：只有"你的领土直接贴着这座山"时才亮
@@ -1587,6 +1618,7 @@
       if (this._btnPersuade) this._btnPersuade.hidden = !enemyWh;
       if (this._btnHumiliate) this._btnHumiliate.hidden = !enemyWh;
       this.syncPinButton();
+      this.syncMtnNamesButton();
 
       set(this._btnCellName, human && mineNode, human ? '只能改自己的格子' : '轮到你自己的回合、且不是 AI 托管时才能改名');
       set(this._btnSoldierName, human && mineNode && !!node.soldier, '只能改自己麾下的小兵');

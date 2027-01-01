@@ -131,6 +131,21 @@ console.log('--- 缩到很远也看得见山名（1.6；兵名放大暂时撤销
   ok(back.has(lv2.soldierName), `放大回去（${r.scale.toFixed(1)}px/格）2 级兵名照常写`);
 }
 
+console.log('--- 山名单独开关（1.7.5）：关了只收山名，格子名照旧 ---');
+{
+  const mtnName = g.mountains[0].name;
+  r.view.showMtnNames = false;
+  const off = drawWith('default', null);
+  ok(!off.has(mtnName), `山名「${mtnName}」收起来了`);
+  ok(off.has(unowned.name), `无主的「${unowned.name}」照旧写着（没被连带）`);
+  ok(off.has(lv2.soldierName), '2 级兵名也照旧写着');
+  const allOff = drawWith('all', null);
+  ok(!allOff.has(mtnName) && allOff.has(owned.name), '全显档下山名关掉也照样收（格子名全写）');
+  r.view.showMtnNames = true;
+  const back = drawWith('default', null);
+  ok(back.has(mtnName), `开关打开，山名「${mtnName}」又写回来了`);
+}
+
 console.log('--- 檄文：换行保留、空行去掉、字数不设限 ---');
 {
   const bad = g.publishEdict('   \n \n  ');
